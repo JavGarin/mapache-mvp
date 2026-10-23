@@ -9,5 +9,5 @@
 - [x] **T4 Store**: SQLite `sent(code TEXT PRIMARY KEY, sent_at TEXT)`; `is_new`, `mark_sent`. AC: tests con DB en `tmp_path`.
 - [x] **T5 Notifier**: interfaz `Notifier.send(text)`; `TelegramNotifier` (POST `sendMessage`, `disable_web_page_preview=false`); `ConsoleNotifier` para dry-run. AC: tests con mock.
 - [x] **T6 Pipeline + CLI**: orquesta spec completa, flags `--dry-run`, `--fixture`, `--seed` (marca como enviadas todas las coincidencias actuales sin notificar; se ejecuta una vez antes de activar el cron). AC: criterios globales 1 y 2; `--seed` + fixture no envía nada y marca IDs.
-- [ ] **T7 GitHub Actions**: `run.yml` con cron `0 */3 * * *`, `workflow_dispatch`, secrets, cache de `state.db` (`key: state-${{ github.run_id }}`, `restore-keys: state-`). AC: YAML válido; documentar secretos en README.
+- [x] **T7 GitHub Actions**: `run.yml` con cron `0 */3 * * *`, `workflow_dispatch`, secrets, cache de `state.db` (`key: state-${{ github.run_id }}`, `restore-keys: state-`). AC: YAML válido; documentar secretos en README.
 - [ ] **T8 Validación en vivo (humano)**: 48 h en producción; medir precisión (relevantes/enviadas) y ajustar keywords.

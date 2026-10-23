@@ -1,0 +1,68 @@
+name: Mapache Run
+
+on:
+  schedule:
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Marcar licitaciones actuales sin notificar"
+        type: boolean
+        default: false
+
+concurrency:
+  group: mapache-run
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Ejecutar Mapache
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Restaurar estado previo
+        uses: actions/cache/restore@v4
+        with:
+          path: state.db
+          key: state-${{ github.run_id }}
+          restore-keys: |
+            state-
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Ejecutar bot (seed inicial)
+        if: ${{ inputs.seed }}
+        env:
+          MP_TICKET: ${{ secrets.MP_TICKET }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m mapache --seed
+
+      - name: Ejecutar bot
+        if: ${{ !inputs.seed }}
+        env:
+          MP_TICKET: ${{ secrets.MP_TICKET }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m mapache
+
+      - name: Guardar estado
+        uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: state.db
+          key: state-${{ github.run_id }}

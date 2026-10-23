@@ -1,0 +1,29 @@
+# Mapache
+
+Bot automatizado que consulta la API de Mercado Público (ChileCompra), filtra licitaciones de desarrollo de software y tecnología, y notifica las más próximas a cerrar vía Telegram.
+
+## Configuración de Secretos
+
+En el repositorio de GitHub, ir a **Settings** → **Secrets and variables** → **Actions** → **New repository secret** y definir:
+
+- `MP_TICKET`: Ticket de acceso de la API de Mercado Público.
+- `TELEGRAM_TOKEN`: Token HTTP del bot generado por @BotFather.
+- `TELEGRAM_CHAT_ID`: Identificador numérico del chat o canal receptor (ej. `-1001234567890`).
+
+## Ejecutar el Seed Inicial
+
+Antes de dejar activo el cron, se debe marcar en la base de datos el lote inicial de licitaciones ya activas para evitar enviar notificaciones masivas de procesos antiguos:
+
+1. Ir a la pestaña **Actions** en GitHub.
+2. Seleccionar el workflow **Mapache Run**.
+3. Hacer clic en **Run workflow**.
+4. Activar la opción **seed** (`true`).
+5. Ejecutar el workflow.
+
+Esto almacena las licitaciones activas coincidentes en `state.db` sin enviar mensajes a Telegram.
+
+## Ejecución Programada y Logs
+
+- El workflow corre automáticamente cada 3 horas (`0 */3 * * *`).
+- La persistencia de `state.db` se gestiona automáticamente mediante `actions/cache`.
+- Para inspeccionar el resultado, ir a la pestaña **Actions**, abrir la ejecución deseada y desplegar el paso **Ejecutar bot**. En los logs se detallan licitaciones obtenidas, coincidencias y total de mensajes enviados.
