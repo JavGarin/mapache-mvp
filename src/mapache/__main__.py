@@ -1,0 +1,132 @@
+"""Punto de entrada CLI: python -m mapache [--dry-run] [--fixture PATH] [--seed].
+
+Orquestador de ejecución en línea de comandos (T6).
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+from mapache.client import ClientError
+from mapache.config import ConfigError, load_config
+from mapache.notifier import ConsoleNotifier, NotifierError, TelegramNotifier
+from mapache.pipeline import run_pipeline
+from mapache.store import open_db
+
+logger = logging.getLogger("mapache")
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parsea argumentos de línea de comandos."""
+    parser = argparse.ArgumentParser(
+        prog="mapache",
+        description="Bot de licitaciones Mercado Público → Telegram",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Imprime notificaciones en vez de enviarlas por Telegram",
+    )
+    parser.add_argument(
+        "--fixture",
+        metavar="PATH",
+        help="Usa un JSON local en vez de llamar a la API",
+    )
+    parser.add_argument(
+        "--seed",
+        action="store_true",
+        help="Marca todas las coincidencias actuales en la DB sin notificar",
+    )
+    parser.add_argument(
+        "--config",
+        metavar="PATH",
+        default=None,
+        help="Ruta alternativa a config.yaml",
+    )
+    parser.add_argument(
+        "--db",
+        metavar="PATH",
+        default="state.db",
+        help="Ruta alternativa a state.db (por defecto state.db)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Función principal del bot."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+
+    args = _parse_args(argv)
+
+    # Determinar si se requieren secretos de entorno
+    fixture_path = Path(args.fixture) if args.fixture else None
+    require_secrets = not (
+        (args.dry_run and fixture_path is not None)
+        or (args.seed and fixture_path is not None)
+    )
+
+    try:
+        if args.config:
+            config = load_config(
+                config_path=Path(args.config),
+                require_secrets=require_secrets,
+            )
+        else:
+            config = load_config(require_secrets=require_secrets)
+
+        # Seleccionar notificador
+        if args.dry_run:
+            notifier = ConsoleNotifier()
+        else:
+            notifier = TelegramNotifier(
+                token=config.telegram_token,
+                chat_id=config.telegram_chat_id,
+            )
+
+        db_path = Path(args.db)
+        conn = open_db(db_path)
+        try:
+            result = run_pipeline(
+                config=config,
+                conn=conn,
+                notifier=notifier,
+                fixture_path=fixture_path,
+                dry_run=args.dry_run,
+                seed=args.seed,
+            )
+        finally:
+            conn.close()
+
+        if args.seed:
+            print(f"[SEED] Licitaciones marcadas en base de datos: {result.seeded}")
+        elif args.dry_run:
+            print(
+                f"[DRY-RUN] Coincidencias encontradas: {result.matched}, "
+                f"nuevas: {result.new_matched}, emitidas en consola: {result.sent}"
+            )
+        else:
+            logger.info("Notificaciones enviadas: %d", result.sent)
+
+        return 0
+
+    except (ConfigError, ClientError, NotifierError) as exc:
+        logger.error("%s", exc)
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Error inesperado en ejecución de mapache: %s", exc)
+        print(f"Error inesperado: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

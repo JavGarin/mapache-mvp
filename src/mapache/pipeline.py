@@ -1,0 +1,152 @@
+"""Pipeline principal que orquesta la ejecución completa de Mapache (T6).
+
+Flujo spec Fase 1:
+1. Obtiene licitaciones activas (desde API de Mercado Público o fixture JSON).
+2. Filtra por keywords con ``matches(nombre, include, exclude)``.
+3. Descarta licitaciones ya enviadas con ``is_new(conn, codigo)``.
+4. Si ``seed=True``:
+   - Marca todas las coincidencias nuevas como enviadas en la DB sin notificar.
+   - No envía ningún mensaje.
+5. Si ``seed=False``:
+   - Ordena candidatas por fecha de cierre más próxima primero (vacías al final).
+   - Toma hasta ``config.max_per_run``.
+   - Para cada una: formatea mensaje ({Nombre}\\n{URL}) y envía vía ``notifier``.
+   - Si no es ``dry_run``, registra en DB con ``mark_sent(conn, codigo, timestamp)``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from mapache.client import Licitacion, fetch_active, parse_licitaciones
+from mapache.config import AppConfig
+from mapache.matcher import matches
+from mapache.notifier import Notifier, format_message
+from mapache.store import is_new, mark_sent
+
+logger = logging.getLogger(__name__)
+
+
+def _utc_now_iso() -> str:
+    """Devuelve la fecha/hora UTC actual en formato ISO-8601."""
+    return datetime.now(UTC).isoformat()
+
+
+@dataclass(frozen=True)
+class PipelineResult:
+    """Resultado estructurado de la ejecución del pipeline."""
+
+    total_fetched: int
+    matched: int
+    new_matched: int
+    sent: int
+    seeded: int
+
+
+def _sort_by_cierre(licitaciones: list[Licitacion]) -> list[Licitacion]:
+    """Ordena licitaciones por fecha de cierre más próxima primero.
+
+    Las licitaciones sin fecha de cierre se colocan al final.
+    """
+    return sorted(
+        licitaciones,
+        key=lambda lic: lic.fecha_cierre if lic.fecha_cierre else "9999-99-99",
+    )
+
+
+def run_pipeline(
+    config: AppConfig,
+    conn: sqlite3.Connection,
+    notifier: Notifier,
+    fixture_path: Path | None = None,
+    dry_run: bool = False,
+    seed: bool = False,
+    now_fn: Callable[[], str] = _utc_now_iso,
+) -> PipelineResult:
+    """Ejecuta el ciclo completo de consulta, filtrado, persistencia y notificación.
+
+    Args:
+        config: Configuración de la aplicación (keywords, max_per_run, secretos).
+        conn: Conexión abierta a SQLite (tabla sent).
+        notifier: Implementación de Notifier para emitir mensajes.
+        fixture_path: Ruta a JSON local opcional (si se omite, consulta la API).
+        dry_run: Si es True, no persiste en DB y emite al notifier suministrado.
+        seed: Si es True, marca en DB todas las coincidencias sin notificar.
+        now_fn: Proveedor de timestamp ISO para pruebas deterministas.
+
+    Returns:
+        PipelineResult con métricas de la ejecución.
+    """
+    # 1. Obtener licitaciones
+    if fixture_path is not None:
+        logger.info("Cargando licitaciones desde fixture: %s", fixture_path)
+        with fixture_path.open(encoding="utf-8") as fh:
+            raw_data = json.load(fh)
+        licitaciones = parse_licitaciones(raw_data)
+    else:
+        logger.info("Consultando licitaciones activas en Mercado Público.")
+        licitaciones = fetch_active(ticket=config.mp_ticket)
+
+    total_fetched = len(licitaciones)
+    logger.info("Total de licitaciones obtenidas: %d", total_fetched)
+
+    # 2. Filtrar por keywords
+    matching_lics = [
+        lic
+        for lic in licitaciones
+        if matches(lic.nombre, config.include, config.exclude)
+    ]
+    matched_count = len(matching_lics)
+    logger.info("Licitaciones que coinciden con keywords: %d", matched_count)
+
+    # 3. Filtrar las que nunca han sido enviadas
+    new_lics = [lic for lic in matching_lics if is_new(conn, lic.codigo_externo)]
+    new_count = len(new_lics)
+    logger.info("Licitaciones nuevas (no enviadas previamente): %d", new_count)
+
+    # 4. Modo --seed: marcar todas las coincidencias sin notificar
+    if seed:
+        timestamp = now_fn()
+        for lic in new_lics:
+            mark_sent(conn, lic.codigo_externo, timestamp)
+        logger.info("Modo seed: %d licitaciones marcadas en base de datos.", new_count)
+        return PipelineResult(
+            total_fetched=total_fetched,
+            matched=matched_count,
+            new_matched=new_count,
+            sent=0,
+            seeded=new_count,
+        )
+
+    # 5. Ordenar por cierre más próximo y limitar a max_per_run
+    ordered_lics = _sort_by_cierre(new_lics)
+    to_send = ordered_lics[: config.max_per_run]
+
+    # 6. Enviar notificaciones y persistir en DB
+    sent_count = 0
+    for lic in to_send:
+        msg = format_message(lic)
+        notifier.send(msg)
+        if not dry_run:
+            mark_sent(conn, lic.codigo_externo, now_fn())
+        sent_count += 1
+
+    logger.info(
+        "Pipeline finalizado: %d enviadas (dry_run=%s).",
+        sent_count,
+        dry_run,
+    )
+
+    return PipelineResult(
+        total_fetched=total_fetched,
+        matched=matched_count,
+        new_matched=new_count,
+        sent=sent_count,
+        seeded=0,
+    )

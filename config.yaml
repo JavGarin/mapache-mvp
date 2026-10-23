@@ -1,0 +1,73 @@
+max_per_run: 3
+include:
+  - software
+  - sistema informatico
+  - sistema de informacion
+  - sistema de personal
+  - solucion informatica
+  - desarrollo de software
+  - desarrollo de sistema
+  - desarrollo informatico
+  - desarrollo e implementacion
+  - plataforma
+  - plataforma web
+  - plataforma digital
+  - aplicacion web
+  - aplicacion movil
+  - app movil
+  - sitio web
+  - pagina web
+  - portal web
+  - web
+  - consultoria ti
+  - consultoria informatica
+  - tecnologias de la informacion
+  - transformacion digital
+  - digitalizacion de procesos
+  - digitalizacion
+  - gestion documental
+  - expediente electronico
+  - inteligencia artificial
+  - erp
+  - hosting
+exclude:
+  - licencia
+  - licencias
+  - antivirus
+  - proteccion informatica
+  - firewall
+  - next generation
+  - fortinac
+  - servidor
+  - virtualizacion
+  - computador
+  - notebook
+  - impresora
+  - toner
+  - insumos
+  - equipamiento
+  - plataforma de seguridad
+  - hplc
+  - gps
+  - reloj
+  - porton
+  - riego
+  - invernadero
+  - almacenaje
+  - custodia
+  - ampliacion plataforma
+  - central telefonica
+  - gabinete
+  - mantencion de vehiculos
+  - webinar
+  - curso
+  - capacitacion
+  - mesa de ayuda
+  - turnos
+  - cloud computing
+  - forense
+  - ciberdefensa
+  - seguridad extendida
+  - sala de control
+  - pacs
+  - renovacion
