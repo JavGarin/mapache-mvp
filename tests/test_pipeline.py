@@ -286,8 +286,10 @@ def test_max_per_run_0_envia_todas(tmp_path: Path, db: sqlite3.Connection) -> No
         assert f"ALL-{i}" in combined
 
 
-def test_particion_mensajes_respeta_limite_chars(tmp_path: Path, db: sqlite3.Connection) -> None:
-    """build_messages_with_lics parte en bloques de ≤ MAX_MSG_CHARS sin cortar licitaciones."""
+def test_particion_mensajes_respeta_limite_chars(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    """build_messages_with_lics divide en bloques <= MAX_MSG_CHARS."""
     from mapache.client import Licitacion
     from mapache.notifier import MAX_MSG_CHARS
 
@@ -339,7 +341,10 @@ def test_encabezado_mensajes_formato_correcto() -> None:
     total_lics = len(lics)
 
     for idx, (texto, _) in enumerate(bloques, 1):
-        assert f"Mapache: {total_lics} licitaciones nuevas ({idx}/{total_msgs})" in texto
+        expected_header = (
+            f"Mapache: {total_lics} licitaciones nuevas ({idx}/{total_msgs})"
+        )
+        assert expected_header in texto
 
 
 def test_sin_nuevas_no_envia_nada(tmp_path: Path, db: sqlite3.Connection) -> None:
@@ -359,6 +364,7 @@ def test_sin_nuevas_no_envia_nada(tmp_path: Path, db: sqlite3.Connection) -> Non
 
     # Pre-marcar como enviada
     from mapache.store import mark_sent
+
     mark_sent(db, "YA-ENVIADA", FIXED_NOW)
 
     cfg = make_config(max_per_run=0)
@@ -380,12 +386,11 @@ def test_sin_nuevas_no_envia_nada(tmp_path: Path, db: sqlite3.Connection) -> Non
 def test_falla_mensaje_no_marca_licitaciones_del_no_enviado(
     tmp_path: Path, db: sqlite3.Connection
 ) -> None:
-    """Si falla el envío del mensaje i, las licitaciones de los mensajes i..N no se marcan en DB."""
-    from mapache.client import Licitacion
+    """Si un mensaje falla, sus licitaciones no se marcan en la base de datos."""
     from mapache.notifier import MAX_MSG_CHARS, build_messages_with_lics
 
-    # Construir datos con nombres largos para forzar 2 bloques de Telegram
-    nombre_largo = "B" * 600
+    # Construir datos con nombres largos que contengan keyword para coincidir
+    nombre_largo = "Software Desarrollo " + ("B" * 600)
     lics_data = [
         {
             "CodigoExterno": f"F-{i}",
@@ -417,8 +422,10 @@ def test_falla_mensaje_no_marca_licitaciones_del_no_enviado(
     # Licitaciones del segundo bloque (fallido): NO deben estar marcadas
     # Determinar qué IDs van en cada bloque según la misma lógica
     from mapache.client import parse_licitaciones
+
     lics = parse_licitaciones(data)
     from mapache.pipeline import _sort_by_cierre
+
     ordered = _sort_by_cierre(lics)
     bloques = build_messages_with_lics(ordered, max_chars=MAX_MSG_CHARS)
 

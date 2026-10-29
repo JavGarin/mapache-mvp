@@ -130,7 +130,10 @@ def run_pipeline(
 
     # 5. Ordenar por cierre más próximo; max_per_run=0 significa sin límite
     ordered_lics = _sort_by_cierre(new_lics)
-    to_send = ordered_lics if config.max_per_run == 0 else ordered_lics[: config.max_per_run]
+    if config.max_per_run == 0:
+        to_send = ordered_lics
+    else:
+        to_send = ordered_lics[: config.max_per_run]
 
     if not to_send:
         logger.info("No hay licitaciones nuevas para enviar.")
