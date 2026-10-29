@@ -3,6 +3,15 @@
 Define la interfaz común `Notifier`, la implementación `TelegramNotifier`
 para producción (con sanitización de credenciales) y `ConsoleNotifier`
 para dry-run y pruebas locales.
+
+Funciones de construcción de mensajes:
+
+- ``format_message``: formatea una sola licitación como "Nombre\\nURL".
+- ``build_messages_with_lics``: parte una lista de licitaciones en bloques de
+  ≤ ``MAX_MSG_CHARS`` caracteres sin cortar una licitación a la mitad.  Cada
+  bloque lleva un encabezado "Mapache: N licitaciones nuevas (i/total mensajes)".
+  Devuelve ``list[tuple[str, list[Licitacion]]]`` para permitir que el pipeline
+  marque en DB solo las licitaciones de los mensajes que se enviaron con éxito.
 """
 
 from __future__ import annotations
@@ -18,6 +27,7 @@ from mapache.client import Licitacion
 logger = logging.getLogger(__name__)
 
 DEFAULT_TELEGRAM_TIMEOUT = 10  # segundos
+MAX_MSG_CHARS = 3800  # límite de caracteres por mensaje de Telegram (margen < 4096)
 
 
 class NotifierError(Exception):
@@ -36,6 +46,61 @@ class Notifier(Protocol):
 def format_message(licitacion: Licitacion) -> str:
     """Formatea la licitación según la especificación: {Nombre}\\n{URL}."""
     return f"{licitacion.nombre}\n{licitacion.url}"
+
+
+def build_messages_with_lics(
+    licitaciones: list[Licitacion],
+    max_chars: int = MAX_MSG_CHARS,
+) -> list[tuple[str, list[Licitacion]]]:
+    """Parte una lista de licitaciones en bloques de ≤ ``max_chars`` caracteres.
+
+    Nunca corta una licitación a la mitad. Cada bloque incluye un encabezado:
+    "Mapache: N licitaciones nuevas (i/total mensajes)".  El total de mensajes
+    se calcula en dos pasadas para poder incluirlo en el encabezado final.
+
+    Args:
+        licitaciones: Lista ordenada de licitaciones a enviar.
+        max_chars: Límite de caracteres por mensaje (default: ``MAX_MSG_CHARS``).
+
+    Returns:
+        Lista de ``(texto_mensaje, licitaciones_del_mensaje)``.  Si
+        ``licitaciones`` está vacía, devuelve una lista vacía.
+    """
+    if not licitaciones:
+        return []
+
+    total = len(licitaciones)
+    # Encabezado de referencia para estimar tamaño (sobrestima ligeramente)
+    _ref_header = f"Mapache: {total} licitaciones nuevas (99/99)\n\n"
+    header_budget = len(_ref_header)
+
+    # Primera pasada: agrupar licitaciones en bloques respetando max_chars
+    blocks: list[list[Licitacion]] = []
+    current: list[Licitacion] = []
+    current_len = header_budget  # reserva para el encabezado
+
+    for lic in licitaciones:
+        entry = format_message(lic) + "\n\n"
+        if current and current_len + len(entry) > max_chars:
+            blocks.append(current)
+            current = []
+            current_len = header_budget
+        current.append(lic)
+        current_len += len(entry)
+
+    if current:
+        blocks.append(current)
+
+    num_msgs = len(blocks)
+
+    # Segunda pasada: construir textos con encabezado correcto
+    result: list[tuple[str, list[Licitacion]]] = []
+    for i, block in enumerate(blocks, 1):
+        header = f"Mapache: {total} licitaciones nuevas ({i}/{num_msgs})\n\n"
+        body = "\n\n".join(format_message(lic) for lic in block)
+        result.append((header + body, block))
+
+    return result
 
 
 class ConsoleNotifier:

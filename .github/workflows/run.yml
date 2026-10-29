@@ -2,7 +2,7 @@ name: Mapache Run
 
 on:
   schedule:
-    - cron: "0 */3 * * *"
+    - cron: "0 11,23 * * *"
   workflow_dispatch:
     inputs:
       seed:

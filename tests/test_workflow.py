@@ -23,10 +23,10 @@ def test_workflow_yaml_valido_y_completo():
     triggers = data.get("on") if "on" in data else data.get(True)
     assert triggers is not None
 
-    # Cron 0 */3 * * *
+    # Cron 0 11,23 * * *
     schedule = triggers.get("schedule")
     assert isinstance(schedule, list)
-    assert schedule[0].get("cron") == "0 */3 * * *"
+    assert schedule[0].get("cron") == "0 11,23 * * *"
 
     # workflow_dispatch con seed booleano default false
     dispatch = triggers.get("workflow_dispatch")

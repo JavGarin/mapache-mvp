@@ -1,4 +1,4 @@
-max_per_run: 3
+max_per_run: 0
 include:
   - software
   - sistema informatico

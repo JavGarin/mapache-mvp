@@ -9,9 +9,13 @@ Flujo spec Fase 1:
    - No envía ningún mensaje.
 5. Si ``seed=False``:
    - Ordena candidatas por fecha de cierre más próxima primero (vacías al final).
-   - Toma hasta ``config.max_per_run``.
-   - Para cada una: formatea mensaje ({Nombre}\\n{URL}) y envía vía ``notifier``.
-   - Si no es ``dry_run``, registra en DB con ``mark_sent(conn, codigo, timestamp)``.
+   - Si ``max_per_run > 0``, toma ese número; si es 0, toma todas.
+   - Parte las licitaciones en mensajes de ≤ 3.800 caracteres (sin cortar a la mitad).
+   - Cada mensaje lleva encabezado "Mapache: N licitaciones nuevas (i/total mensajes)".
+   - Si no hay nuevas, no envía nada.
+   - Si falla el envío de un mensaje, las licitaciones de los mensajes no enviados
+     NO se marcan en la DB (se reintentarán en la próxima ejecución).
+   - Si no es ``dry_run``, registra en DB solo las licitaciones de mensajes enviados.
 """
 
 from __future__ import annotations
@@ -27,7 +31,7 @@ from pathlib import Path
 from mapache.client import Licitacion, fetch_active, parse_licitaciones
 from mapache.config import AppConfig
 from mapache.matcher import matches
-from mapache.notifier import Notifier, format_message
+from mapache.notifier import Notifier, build_messages_with_lics
 from mapache.store import is_new, mark_sent
 
 logger = logging.getLogger(__name__)
@@ -124,18 +128,29 @@ def run_pipeline(
             seeded=new_count,
         )
 
-    # 5. Ordenar por cierre más próximo y limitar a max_per_run
+    # 5. Ordenar por cierre más próximo; max_per_run=0 significa sin límite
     ordered_lics = _sort_by_cierre(new_lics)
-    to_send = ordered_lics[: config.max_per_run]
+    to_send = ordered_lics if config.max_per_run == 0 else ordered_lics[: config.max_per_run]
 
-    # 6. Enviar notificaciones y persistir en DB
+    if not to_send:
+        logger.info("No hay licitaciones nuevas para enviar.")
+        return PipelineResult(
+            total_fetched=total_fetched,
+            matched=matched_count,
+            new_matched=new_count,
+            sent=0,
+            seeded=0,
+        )
+
+    # 6. Partir en mensajes de ≤ 3.800 chars y enviar; persistir solo las enviadas
+    messages_with_lics = build_messages_with_lics(to_send)
     sent_count = 0
-    for lic in to_send:
-        msg = format_message(lic)
-        notifier.send(msg)
+    for msg_text, msg_lics in messages_with_lics:
+        notifier.send(msg_text)
         if not dry_run:
-            mark_sent(conn, lic.codigo_externo, now_fn())
-        sent_count += 1
+            for lic in msg_lics:
+                mark_sent(conn, lic.codigo_externo, now_fn())
+        sent_count += len(msg_lics)
 
     logger.info(
         "Pipeline finalizado: %d enviadas (dry_run=%s).",

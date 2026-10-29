@@ -8,7 +8,7 @@ import pytest
 
 from mapache.__main__ import main
 from mapache.config import AppConfig
-from mapache.notifier import NotifierError
+from mapache.notifier import NotifierError, build_messages_with_lics
 from mapache.pipeline import run_pipeline
 from mapache.store import is_new, open_db
 
@@ -56,7 +56,7 @@ def db(tmp_path: Path) -> sqlite3.Connection:
 def test_dry_run_sobre_fixture_muestra_max_3_y_no_guarda(
     tmp_path: Path, db: sqlite3.Connection
 ) -> None:
-    """Criterio global 1: --dry-run muestra <= 3 mensajes y no escribe en DB."""
+    """Criterio global 1: --dry-run envía licitaciones agrupadas y no escribe en DB."""
     # Crear un fixture sintético con 5 coincidencias
     data = {
         "Listado": [
@@ -88,12 +88,12 @@ def test_dry_run_sobre_fixture_muestra_max_3_y_no_guarda(
     assert result.matched == 5
     assert result.new_matched == 5
     assert result.sent == 3
-    assert len(notifier.messages) == 3
-
-    # Formato de mensaje correcto {Nombre}\n{URL}
-    for i, msg in enumerate(notifier.messages, 1):
-        assert f"Desarrollo Web Sistema {i}" in msg
-        assert f"idlicitacion=COD-{i}" in msg
+    # Las 3 licitaciones caben en 1 mensaje Telegram
+    assert len(notifier.messages) >= 1
+    combined = "\n".join(notifier.messages)
+    for i in range(1, 4):
+        assert f"Desarrollo Web Sistema {i}" in combined
+        assert f"idlicitacion=COD-{i}" in combined
 
     # En dry-run NO debe guardarse nada en la base de datos
     for i in range(1, 6):
@@ -131,7 +131,10 @@ def test_segunda_ejecucion_no_repite_licitaciones(
         now_fn=lambda: FIXED_NOW,
     )
     assert res1.sent == 3
-    assert len(notif1.messages) == 3
+    combined1 = "\n".join(notif1.messages)
+    assert "COD-1" in combined1
+    assert "COD-2" in combined1
+    assert "COD-3" in combined1
     assert not is_new(db, "COD-1")
     assert not is_new(db, "COD-2")
     assert not is_new(db, "COD-3")
@@ -147,9 +150,9 @@ def test_segunda_ejecucion_no_repite_licitaciones(
         now_fn=lambda: FIXED_NOW,
     )
     assert res2.sent == 2
-    assert len(notif2.messages) == 2
-    assert "COD-4" in notif2.messages[0]
-    assert "COD-5" in notif2.messages[1]
+    combined2 = "\n".join(notif2.messages)
+    assert "COD-4" in combined2
+    assert "COD-5" in combined2
 
     # 3. Tercera ejecución: ya no hay ninguna nueva
     notif3 = MockNotifier()
@@ -203,10 +206,13 @@ def test_orden_cierre_mas_proximo(tmp_path: Path, db: sqlite3.Connection) -> Non
         dry_run=True,
     )
 
-    # PRONTO (octubre) debe enviarse primero, luego TARDE (noviembre), luego SIN_FECHA
-    assert "Software Pronto" in notifier.messages[0]
-    assert "Software Tarde" in notifier.messages[1]
-    assert "Software Sin Fecha" in notifier.messages[2]
+    # Todas en 1 mensaje; verificar orden por posición en el texto
+    assert len(notifier.messages) >= 1
+    combined = "\n".join(notifier.messages)
+    idx_pronto = combined.index("Software Pronto")
+    idx_tarde = combined.index("Software Tarde")
+    idx_sin = combined.index("Software Sin Fecha")
+    assert idx_pronto < idx_tarde < idx_sin
 
 
 def test_seed_marca_todas_sin_enviar(tmp_path: Path, db: sqlite3.Connection) -> None:
@@ -246,31 +252,155 @@ def test_seed_marca_todas_sin_enviar(tmp_path: Path, db: sqlite3.Connection) -> 
         assert is_new(db, f"SEED-{i}") is False
 
 
-def test_error_telegram_no_guarda_id_fallido(
-    tmp_path: Path, db: sqlite3.Connection
-) -> None:
-    """Si el envío de una licitación falla, esa licitación no se marca en DB."""
+def test_max_per_run_0_envia_todas(tmp_path: Path, db: sqlite3.Connection) -> None:
+    """max_per_run=0 significa sin límite: se envían todas las coincidencias nuevas."""
     data = {
         "Listado": [
             {
-                "CodigoExterno": "COD-OK",
-                "Nombre": "Software Exitoso",
+                "CodigoExterno": f"ALL-{i}",
+                "Nombre": f"Software Gestión {i}",
                 "CodigoEstado": 5,
-                "FechaCierre": "2026-10-22T10:00:00",
-            },
-            {
-                "CodigoExterno": "COD-FAIL",
-                "Nombre": "Software Fallido",
-                "CodigoEstado": 5,
-                "FechaCierre": "2026-10-23T10:00:00",
-            },
+                "FechaCierre": f"2026-10-2{i}T10:00:00",
+            }
+            for i in range(1, 8)
         ]
     }
-    fixture_file = tmp_path / "fail_sample.json"
+    fixture_file = tmp_path / "all_sample.json"
     fixture_file.write_text(json.dumps(data), encoding="utf-8")
 
-    cfg = make_config(max_per_run=3)
-    # Falla en el segundo envío
+    cfg = make_config(max_per_run=0)
+    notifier = MockNotifier()
+
+    result = run_pipeline(
+        config=cfg,
+        conn=db,
+        notifier=notifier,
+        fixture_path=fixture_file,
+        dry_run=True,
+        now_fn=lambda: FIXED_NOW,
+    )
+
+    assert result.sent == 7
+    combined = "\n".join(notifier.messages)
+    for i in range(1, 8):
+        assert f"ALL-{i}" in combined
+
+
+def test_particion_mensajes_respeta_limite_chars(tmp_path: Path, db: sqlite3.Connection) -> None:
+    """build_messages_with_lics parte en bloques de ≤ MAX_MSG_CHARS sin cortar licitaciones."""
+    from mapache.client import Licitacion
+    from mapache.notifier import MAX_MSG_CHARS
+
+    # Cada licitación tiene un nombre largo para forzar múltiples bloques
+    nombre_largo = "A" * 500
+    lics = [
+        Licitacion(
+            codigo_externo=f"P-{i}",
+            nombre=nombre_largo,
+            codigo_estado=5,
+            fecha_cierre="2026-10-30T10:00:00",
+        )
+        for i in range(1, 10)
+    ]
+
+    bloques = build_messages_with_lics(lics, max_chars=MAX_MSG_CHARS)
+
+    # Ningún bloque supera el límite
+    for texto, lics_bloque in bloques:
+        assert len(texto) <= MAX_MSG_CHARS
+        # El bloque contiene al menos 1 licitación
+        assert len(lics_bloque) >= 1
+
+    # Todas las licitaciones aparecen exactamente una vez
+    total_en_bloques = sum(len(b) for _, b in bloques)
+    assert total_en_bloques == len(lics)
+
+    # El total de bloques > 1 (las licitaciones no caben en 1)
+    assert len(bloques) > 1
+
+
+def test_encabezado_mensajes_formato_correcto() -> None:
+    """Cada mensaje lleva encabezado 'Mapache: N licitaciones nuevas (i/total)'."""
+    from mapache.client import Licitacion
+    from mapache.notifier import MAX_MSG_CHARS
+
+    lics = [
+        Licitacion(
+            codigo_externo=f"E-{i}",
+            nombre="A" * 500,
+            codigo_estado=5,
+            fecha_cierre="2026-10-30T10:00:00",
+        )
+        for i in range(1, 6)
+    ]
+
+    bloques = build_messages_with_lics(lics, max_chars=MAX_MSG_CHARS)
+    total_msgs = len(bloques)
+    total_lics = len(lics)
+
+    for idx, (texto, _) in enumerate(bloques, 1):
+        assert f"Mapache: {total_lics} licitaciones nuevas ({idx}/{total_msgs})" in texto
+
+
+def test_sin_nuevas_no_envia_nada(tmp_path: Path, db: sqlite3.Connection) -> None:
+    """Si no hay licitaciones nuevas, no se llama a notifier.send."""
+    data = {
+        "Listado": [
+            {
+                "CodigoExterno": "YA-ENVIADA",
+                "Nombre": "Software Gestión",
+                "CodigoEstado": 5,
+                "FechaCierre": "2026-10-30T10:00:00",
+            }
+        ]
+    }
+    fixture_file = tmp_path / "empty_new.json"
+    fixture_file.write_text(json.dumps(data), encoding="utf-8")
+
+    # Pre-marcar como enviada
+    from mapache.store import mark_sent
+    mark_sent(db, "YA-ENVIADA", FIXED_NOW)
+
+    cfg = make_config(max_per_run=0)
+    notifier = MockNotifier()
+
+    result = run_pipeline(
+        config=cfg,
+        conn=db,
+        notifier=notifier,
+        fixture_path=fixture_file,
+        dry_run=False,
+        now_fn=lambda: FIXED_NOW,
+    )
+
+    assert result.sent == 0
+    assert len(notifier.messages) == 0
+
+
+def test_falla_mensaje_no_marca_licitaciones_del_no_enviado(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    """Si falla el envío del mensaje i, las licitaciones de los mensajes i..N no se marcan en DB."""
+    from mapache.client import Licitacion
+    from mapache.notifier import MAX_MSG_CHARS, build_messages_with_lics
+
+    # Construir datos con nombres largos para forzar 2 bloques de Telegram
+    nombre_largo = "B" * 600
+    lics_data = [
+        {
+            "CodigoExterno": f"F-{i}",
+            "Nombre": nombre_largo,
+            "CodigoEstado": 5,
+            "FechaCierre": f"2026-10-2{i}T10:00:00",
+        }
+        for i in range(1, 8)
+    ]
+    data = {"Listado": lics_data}
+    fixture_file = tmp_path / "fail_batch.json"
+    fixture_file.write_text(json.dumps(data), encoding="utf-8")
+
+    cfg = make_config(max_per_run=0)
+    # Falla en el segundo envío (segundo bloque)
     notifier = MockNotifier(fail_on_call=2)
 
     with pytest.raises(NotifierError):
@@ -283,10 +413,24 @@ def test_error_telegram_no_guarda_id_fallido(
             now_fn=lambda: FIXED_NOW,
         )
 
-    # El primero se envió con éxito y se guardó
-    assert is_new(db, "COD-OK") is False
-    # El segundo falló y NO se guardó (para reintentarse en próxima ejecución)
-    assert is_new(db, "COD-FAIL") is True
+    # Licitaciones del primer bloque (enviado): deben estar marcadas
+    # Licitaciones del segundo bloque (fallido): NO deben estar marcadas
+    # Determinar qué IDs van en cada bloque según la misma lógica
+    from mapache.client import parse_licitaciones
+    lics = parse_licitaciones(data)
+    from mapache.pipeline import _sort_by_cierre
+    ordered = _sort_by_cierre(lics)
+    bloques = build_messages_with_lics(ordered, max_chars=MAX_MSG_CHARS)
+
+    assert len(bloques) >= 2, "El fixture debe generar al menos 2 bloques"
+
+    bloque_ok_ids = {lic.codigo_externo for lic in bloques[0][1]}
+    bloque_fail_ids = {lic.codigo_externo for lic in bloques[1][1]}
+
+    for cod in bloque_ok_ids:
+        assert not is_new(db, cod), f"{cod} debería estar marcado (bloque 1 enviado)"
+    for cod in bloque_fail_ids:
+        assert is_new(db, cod), f"{cod} NO debe estar marcado (bloque 2 falló)"
 
 
 def test_cli_main_dry_run_y_seed(

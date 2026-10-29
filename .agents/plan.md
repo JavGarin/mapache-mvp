@@ -10,4 +10,5 @@
 - [x] **T5 Notifier**: interfaz `Notifier.send(text)`; `TelegramNotifier` (POST `sendMessage`, `disable_web_page_preview=false`); `ConsoleNotifier` para dry-run. AC: tests con mock.
 - [x] **T6 Pipeline + CLI**: orquesta spec completa, flags `--dry-run`, `--fixture`, `--seed` (marca como enviadas todas las coincidencias actuales sin notificar; se ejecuta una vez antes de activar el cron). AC: criterios globales 1 y 2; `--seed` + fixture no envía nada y marca IDs.
 - [x] **T7 GitHub Actions**: `run.yml` con cron `0 */3 * * *`, `workflow_dispatch`, secrets, cache de `state.db` (`key: state-${{ github.run_id }}`, `restore-keys: state-`). AC: YAML válido; documentar secretos en README.
+- [x] **T7.5 Pipeline v2 + Workflow v2**: cron `0 11,23 * * *`; `max_per_run=0` = sin límite; notifier parte en mensajes ≤ 3.800 chars con encabezado; si falla un mensaje, licitaciones no enviadas no se marcan; tests de partición, orden, falla parcial y `max_per_run=0`. AC: verify.sh en verde, spec.md actualizada.
 - [ ] **T8 Validación en vivo (humano)**: 48 h en producción; medir precisión (relevantes/enviadas) y ajustar keywords.
