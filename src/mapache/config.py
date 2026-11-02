@@ -27,6 +27,16 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class CompraAgilConfig:
+    """Configuración de la fuente Compra Ágil."""
+
+    search_url: str
+    max_pages: int
+    include: list[str]
+    exclude: list[str]
+
+
+@dataclass(frozen=True)
 class AppConfig:
     """Configuración completa de la aplicación."""
 
@@ -36,6 +46,7 @@ class AppConfig:
     mp_ticket: str
     telegram_token: str
     telegram_chat_id: str
+    compra_agil: CompraAgilConfig
 
 
 def load_dotenv(env_path: Path = _DEFAULT_ENV) -> None:
@@ -94,6 +105,13 @@ def load_config(
     target_env = env_path if env_path is not None else (config_path.parent / ".env")
     load_dotenv(target_env)
     secrets = _load_secrets(require_secrets)
+    ca_raw = raw.get("compra_agil", {})
+    compra_agil_cfg = CompraAgilConfig(
+        search_url=ca_raw.get("search_url", ""),
+        max_pages=int(ca_raw.get("max_pages", 10)),
+        include=ca_raw.get("include", []),
+        exclude=ca_raw.get("exclude", []),
+    )
     return AppConfig(
         max_per_run=raw["max_per_run"],
         include=raw["include"],
@@ -101,6 +119,7 @@ def load_config(
         mp_ticket=secrets["MP_TICKET"],
         telegram_token=secrets["TELEGRAM_TOKEN"],
         telegram_chat_id=secrets["TELEGRAM_CHAT_ID"],
+        compra_agil=compra_agil_cfg,
     )
 
 

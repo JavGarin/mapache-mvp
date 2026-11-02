@@ -11,12 +11,12 @@
 - [x] **T6 Pipeline + CLI**: orquesta spec completa, flags `--dry-run`, `--fixture`, `--seed` (marca como enviadas todas las coincidencias actuales sin notificar; se ejecuta una vez antes de activar el cron). AC: criterios globales 1 y 2; `--seed` + fixture no envía nada y marca IDs.
 - [x] **T7 GitHub Actions**: `run.yml` con cron `0 */3 * * *`, `workflow_dispatch`, secrets, cache de `state.db` (`key: state-${{ github.run_id }}`, `restore-keys: state-`). AC: YAML válido; documentar secretos en README.
 - [x] **T7.5 Pipeline v2 + Workflow v2**: cron `0 11,23 * * *`; `max_per_run=0` = sin límite; notifier parte en mensajes ≤ 3.800 chars con encabezado; si falla un mensaje, licitaciones no enviadas no se marcan; tests de partición, orden, falla parcial y `max_per_run=0`. AC: verify.sh en verde, spec.md actualizada.
-- [ ] **T8 Validación en vivo (humano)**: 48 h en producción; medir precisión (relevantes/enviadas) y ajustar keywords.
-- [ ] **T9 Fuente Compra Ágil (solo app local)**:
+- [x] **T8 Validación en vivo (humano)**: 48 h en producción; medir precisión (relevantes/enviadas) y ajustar keywords.
+- [x] **T9 Fuente Compra Ágil (solo app local)**:
   - [x] **T9a Doc y exploración API**: investigar endpoints, filtros y cuotas de Compra Ágil v2; documentar en `.agents/compra_agil.md`. Muestra real guardada en fixture.
   - [x] **T9b Decisión URL pública de ficha**: comprobado por usuario que ficha exige inicio de sesión; no hay enlace público estable. Decisión: mostrar código, botón "Copiar código", enlace general configurable `compra_agil.search_url` y aviso de sesión en pantalla.
-  - [ ] **T9c Cliente Compra Ágil**: `src/mapache/compra_agil.py` con `CompraAgil`, parser validando esquema estricto de `compra_agil_sample.json`, `fetch_publicadas(ticket)` (15s timeout, reintentos 5xx/timeout, ticket en header, paginación máx 10).
-  - [ ] **T9d Zona horaria**: deducción y conversión a `America/Santiago` documentada en `compra_agil.md`.
-  - [ ] **T9e Config**: sección `compra_agil` (include/exclude, `search_url`) en `config.yaml` y `.agents/harness/config.example.yaml`.
-  - [ ] **T9f Integración Web UI**: `POST /api/search` retorna `{licitaciones: {...}, compra_agil: {...}}` con pestañas/secciones separadas, manejo de fallas independientes, caché independiente por fuente y aviso de sesión requerida.
+  - [x] **T9c Cliente Compra Ágil**: `src/mapache/compra_agil.py` con `CompraAgil`, parser validando esquema estricto de `compra_agil_sample.json`, `fetch_publicadas(ticket)` (15s timeout, reintentos 5xx/timeout, ticket en header, paginación máx 10).
+  - [x] **T9d Zona horaria**: deducción y conversión a `America/Santiago` documentada en `compra_agil.md`.
+  - [x] **T9e Config**: sección `compra_agil` (include/exclude, `search_url`) en `config.yaml` y `.agents/harness/config.example.yaml`.
+  - [x] **T9f Integración Web UI**: `POST /api/search` retorna `{licitaciones: {...}, compra_agil: {...}}` con pestañas/secciones separadas, manejo de fallas independientes, caché independiente por fuente y aviso de sesión requerida.
 - [x] **T10 App local Mapache (Web UI)**: FastAPI en `127.0.0.1:8000` (`python -m mapache.web`), single-page HTML minimalista sin frameworks JS, logo `assets/mapache.png` (avatar 48px pixelado + favicon), endpoint `POST /api/search` con matcher y caché 5 min / 60 s refresco forzado. AC: tests con mock/fixtures, verify.sh en verde.

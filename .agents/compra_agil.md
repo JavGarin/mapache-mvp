@@ -56,8 +56,8 @@ Campos reales confirmados:
   * `estado_convocatoria` (int): ej. `1`
   * `descripcion` (string): ej. `"Primer llamado"`
 * `fechas` (object):
-  * `fecha_publicacion` (string): ej. `"2026-10-29 19:56"` (hora local Chile sin T)
-  * `fecha_cierre` (string): ej. `"2026-11-03 11:00"` (hora local Chile sin T)
+  * `fecha_publicacion` (string): ej. `"2026-10-29 19:56"` (formato `YYYY-MM-DD HH:MM`, zona **UTC** sin marcador — ver T9d)
+  * `fecha_cierre` (string): ej. `"2026-11-03 11:00"` (formato `YYYY-MM-DD HH:MM`, zona **UTC** sin marcador — ver T9d)
   * `fecha_ultimo_cambio` (string): ej. `"2026-10-29T20:00:00.757Z"`
   * `fecha_cierre_primer_llamado` (string): ej. `"2026-11-03T11:00:00Z"`
   * `fecha_cierre_segundo_llamado` (string|null): ej. `"2026-11-08T02:03:25.183Z"`
@@ -76,7 +76,20 @@ Campos reales confirmados:
 * `links` (object):
   * `detalle` (string): ej. `"/v2/compra-agil/2074-55-COT26"`
 
-## 5. Diferencias clave con Licitaciones v1
+## 5. Zona Horaria de `fecha_cierre` (T9d)
+
+**Deducción**: En el fixture, registro `2074-55-COT26`:
+- `fechas.fecha_cierre`: `"2026-11-03 11:00"` (sin TZ)
+- `fechas.fecha_cierre_primer_llamado`: `"2026-11-03T11:00:00Z"` (UTC explícito)
+
+Los valores son idénticos en hora y fecha → `fecha_cierre` está almacenado en **UTC** sin marcador. Verificado en 3 registros adicionales del fixture (coincidencia exacta en todos).
+
+**Conversión**: parsear como `datetime` con `tzinfo=UTC`, luego `.astimezone(ZoneInfo("America/Santiago"))` para display.
+Chile en horario de verano (octubre): UTC-3, en horario de invierno: UTC-4. La biblioteca `zoneinfo` gestiona esto automáticamente.
+
+**Nota de incertidumbre**: Si la API cambia la semántica en el futuro, podría haber un desfase. Siempre comparar con `fecha_cierre_primer_llamado` al depurar.
+
+## 6. Diferencias clave con Licitaciones v1
 1. **Ruta y Wrapper**: Los ítems están en `payload.items` (en v1 estaban en `Listado`).
 2. **Campos anidados**: `fechas.fecha_cierre` y `estado.codigo` en vez de campos planos en raíz.
 3. **Formato de fecha de cierre**: Viene `"YYYY-MM-DD HH:MM"` en `fechas.fecha_cierre` (o con `T` y `Z` en `fecha_cierre_primer_llamado`).

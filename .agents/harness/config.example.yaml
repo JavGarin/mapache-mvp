@@ -71,3 +71,31 @@ exclude:
   - sala de control
   - pacs
   - renovacion
+
+compra_agil:
+  search_url: "https://buscador.mercadopublico.cl/compra-agil?date_from=2026-09-30&date_to=2026-10-30&order_by=recent&page_number=1&region=all&status=2"
+  max_pages: 10
+  include:
+    - pagina web
+    - sitio web
+    - tienda en linea
+    - ecommerce
+    - comercio electronico
+    - app
+    - aplicacion movil
+    - landing
+    - hosting
+    - dominio
+    - desarrollo web
+    - diseno web
+    - mantencion web
+    - software
+    - sistema
+  exclude:
+    - licencia
+    - computador
+    - notebook
+    - impresora
+    - toner
+    - insumos
+    - mantencion de vehiculos

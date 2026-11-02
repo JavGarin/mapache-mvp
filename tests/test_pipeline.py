@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from mapache.__main__ import main
-from mapache.config import AppConfig
+from mapache.config import AppConfig, CompraAgilConfig
 from mapache.notifier import NotifierError, build_messages_with_lics
 from mapache.pipeline import run_pipeline
 from mapache.store import is_new, open_db
@@ -31,6 +31,15 @@ class MockNotifier:
         self.messages.append(text)
 
 
+def _default_ca_cfg() -> CompraAgilConfig:
+    return CompraAgilConfig(
+        search_url="",
+        max_pages=10,
+        include=[],
+        exclude=[],
+    )
+
+
 def make_config(
     max_per_run: int = 3,
     include: list[str] | None = None,
@@ -43,6 +52,7 @@ def make_config(
         mp_ticket="dummy-ticket",
         telegram_token="dummy-token",
         telegram_chat_id="dummy-chat-id",
+        compra_agil=_default_ca_cfg(),
     )
 
 
