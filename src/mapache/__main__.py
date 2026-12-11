@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from mapache.client import ClientError
 from mapache.config import ConfigError, load_config
 from mapache.notifier import ConsoleNotifier, NotifierError, TelegramNotifier
 from mapache.pipeline import run_pipeline
-from mapache.store import open_db
+from mapache.store import connect
 
 logger = logging.getLogger("mapache")
 
@@ -49,8 +50,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--db",
         metavar="PATH",
-        default="state.db",
-        help="Ruta alternativa a state.db (por defecto state.db)",
+        default=None,
+        help=(
+            "Fuerza SQLite en esta ruta. Sin --db se usa DATABASE_URL (Supabase) "
+            "si está definida; si no, state.db"
+        ),
     )
     return parser.parse_args(argv)
 
@@ -92,8 +96,10 @@ def main(argv: list[str] | None = None) -> int:
                 chat_id=config.telegram_chat_id,
             )
 
-        db_path = Path(args.db)
-        conn = open_db(db_path)
+        # --db explícito fuerza SQLite: los tests nunca tocan Supabase.
+        database_url = "" if args.db else os.environ.get("DATABASE_URL", "").strip()
+        conn = connect(database_url, Path(args.db or "state.db"))
+        logger.info("Base de datos: %s", "Supabase" if database_url else "SQLite")
         try:
             result = run_pipeline(
                 config=config,

@@ -6,6 +6,8 @@
 - v1 lleva el ticket en la URL: no mostrar URLs ni encadenar excepciones de `requests`
   (`from None`). v2 lo lleva solo en el header `ticket`.
 - No usar el ticket de ejemplo de la documentación pública.
+- `DATABASE_URL` contiene la contraseña de Supabase: solo `.env` / GitHub Secrets, nunca
+  en logs. Tablas con RLS activo y sin políticas; no exponer la `service_role` key.
 
 ## Términos de uso de la API
 Fuente: https://www.chilecompra.gob.cl/api/ (revisado 2026-12-11).
@@ -24,4 +26,5 @@ Fuente: https://www.chilecompra.gob.cl/api/ (revisado 2026-12-11).
 
 ## Cuándo detenerse y preguntar
 Campo de API distinto al esperado · URL de ficha no verificada · cambio de stack o
-dependencia nueva · algo que requiera credenciales reales.
+dependencia nueva · algo que requiera credenciales reales · aplicar migraciones o
+escribir/borrar datos en Supabase.

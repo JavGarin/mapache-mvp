@@ -2,10 +2,21 @@
 
 import sqlite3
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mapache.store import is_new, mark_sent, open_db
+from mapache.client import Licitacion
+from mapache.store import (
+    connect,
+    filter_new,
+    get_watermark,
+    is_new,
+    mark_sent,
+    open_db,
+    set_watermark,
+    upsert_licitaciones,
+)
 
 # ---------------------------------------------------------------------------
 # Fixture helper
@@ -151,3 +162,119 @@ def test_segunda_ejecucion_no_repite(tmp_path: Path) -> None:
     nuevos_segunda = [c for c in codigos if is_new(conn, c)]
     conn.close()
     assert nuevos_segunda == []
+
+
+# ---------------------------------------------------------------------------
+# A2: SQL portable (SQLite local / PostgreSQL en Supabase)
+# ---------------------------------------------------------------------------
+
+
+class _FakePgConn:
+    """Conexión espía estilo psycopg (paramstyle %s), sin red."""
+
+    def __init__(self) -> None:
+        self.sql: list[str] = []
+        self.commits = 0
+
+    def execute(self, query: str, params: object = None) -> MagicMock:
+        self.sql.append(query)
+        cur = MagicMock()
+        cur.fetchall.return_value = []
+        cur.fetchone.return_value = None
+        return cur
+
+    def commit(self) -> None:
+        self.commits += 1
+
+
+def test_mark_sent_postgres_usa_placeholders_y_on_conflict() -> None:
+    """En PostgreSQL usa %s y ON CONFLICT (no la sintaxis INSERT OR IGNORE)."""
+    conn = _FakePgConn()
+    mark_sent(conn, "0000-1-LE26", SENT_AT)
+    sql = conn.sql[-1]
+    assert "%s" in sql and "?" not in sql
+    assert "ON CONFLICT" in sql.upper()
+    assert "OR IGNORE" not in sql.upper()
+    assert conn.commits == 1
+
+
+def test_filter_new_devuelve_solo_no_enviados(db: sqlite3.Connection) -> None:
+    """Una sola consulta devuelve los códigos aún no enviados, en orden."""
+    mark_sent(db, "B", SENT_AT)
+    assert filter_new(db, ["A", "B", "C"]) == ["A", "C"]
+    assert filter_new(db, []) == []
+
+
+def _lic(code: str, nombre: str, cierre: str = "") -> Licitacion:
+    return Licitacion(
+        codigo_externo=code, nombre=nombre, codigo_estado=5, fecha_cierre=cierre
+    )
+
+
+def test_upsert_licitaciones_inserta_y_actualiza(db: sqlite3.Connection) -> None:
+    """Guarda el catálogo completo; re-ingesta actualiza sin perder first_seen."""
+    t1, t2 = "2026-10-20T12:00:00+00:00", "2026-10-21T12:00:00+00:00"
+    upsert_licitaciones(
+        db,
+        [_lic("L1", "Software A", "2026-10-30T15:00:00"), _lic("L2", "Obra B")],
+        now=t1,
+    )
+    upsert_licitaciones(db, [_lic("L1", "Software A (rectificada)")], now=t2)
+
+    rows = db.execute(
+        "SELECT source, code, nombre, cierre, url, first_seen_at, last_seen_at "
+        "FROM items ORDER BY code"
+    ).fetchall()
+    assert len(rows) == 2
+    src, code, nombre, cierre, url, first, last = rows[0]
+    assert (src, code, nombre) == ("licitacion", "L1", "Software A (rectificada)")
+    assert cierre is None  # la re-ingesta trae cierre vacío
+    assert url.endswith("idlicitacion=L1")
+    assert (first, last) == (t1, t2)
+    assert rows[1][3] is None
+
+
+def test_cierre_licitacion_se_guarda_en_utc(db: sqlite3.Connection) -> None:
+    """FechaCierre v1 viene en hora de Chile sin zona: se guarda en UTC."""
+    upsert_licitaciones(db, [_lic("L1", "X", "2026-10-30T15:00:00")], now=SENT_AT)
+    (cierre,) = db.execute("SELECT cierre FROM items").fetchone()
+    assert cierre == "2026-10-30T18:00:00+00:00"  # Chile UTC-3 en octubre
+
+
+def test_watermark_por_fuente(db: sqlite3.Connection) -> None:
+    """La marca de agua se guarda y lee por fuente, y se sobrescribe."""
+    assert get_watermark(db, "compra_agil") is None
+    set_watermark(db, "compra_agil", "2026-10-20T10:00:00", now=SENT_AT)
+    set_watermark(db, "compra_agil", "2026-10-21T10:00:00", now=SENT_AT)
+    assert get_watermark(db, "compra_agil") == "2026-10-21T10:00:00"
+    assert get_watermark(db, "licitacion") is None
+
+
+def test_connect_sin_url_usa_sqlite(tmp_path: Path) -> None:
+    """Sin DATABASE_URL abre SQLite local con el esquema creado."""
+    conn = connect(database_url="", sqlite_path=tmp_path / "s.db")
+    assert isinstance(conn, sqlite3.Connection)
+    assert filter_new(conn, ["X"]) == ["X"]
+    conn.close()
+
+
+def test_connect_con_url_usa_postgres_sin_ddl(tmp_path: Path) -> None:
+    """Con DATABASE_URL usa psycopg; el esquema vive en migraciones, no en runtime."""
+    fake = _FakePgConn()
+    with patch("psycopg.connect", return_value=fake) as mock_connect:
+        conn = connect(
+            database_url="postgresql://u:p@host:5432/db", sqlite_path=tmp_path / "x"
+        )
+    assert conn is fake
+    mock_connect.assert_called_once_with("postgresql://u:p@host:5432/db")
+    assert fake.sql == []
+    assert not (tmp_path / "x").exists()
+
+
+def test_migracion_postgres_cubre_tablas_y_rls() -> None:
+    """La migración de Supabase define las mismas tablas y bloquea la API pública."""
+    migs = sorted((Path(__file__).parent.parent / "supabase/migrations").glob("*.sql"))
+    sql = "\n".join(m.read_text(encoding="utf-8") for m in migs).lower()
+    for table in ("sent", "items", "sync_state"):
+        assert f"create table if not exists public.{table}" in sql
+        assert f"alter table public.{table} enable row level security" in sql

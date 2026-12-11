@@ -9,8 +9,14 @@
 ## Pendiente
 
 ### Bloque A — Ingesta y cobertura
-- [ ] **A2 Módulo sync y Store**:
-  - Tablas SQLite: `items`, `sync_state` con marca de agua por fuente y `notifications` con perfil y canal.
+- [ ] **A2 Ingesta central en Supabase**:
+  - [x] A2a: store portable SQLite/PostgreSQL (`connect`, `filter_new`,
+    `upsert_licitaciones`, marca de agua), migración `supabase/migrations`, pipeline
+    guarda el catálogo completo, `DATABASE_URL` en CLI y workflow.
+  - [ ] A2b: aplicar migración en Supabase, secreto `DATABASE_URL`, seed y retirar
+    `actions/cache` tras validar.
+  - [ ] A2c: ingesta de Compra Ágil en `items` con marca de agua.
+  - Tabla `notifications` (perfil/canal): recién cuando haya multiusuario.
   - La Web local lee del store y "Buscar" dispara sincronización incremental solo si los datos tienen más de N minutos de antigüedad.
   - Carga inicial acotada a N horas configurables (por defecto 48 h).
   - AC: tests con DB mockeada, determinismo e idempotencia.

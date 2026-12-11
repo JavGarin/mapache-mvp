@@ -6,8 +6,9 @@
 
 ## Flujo Pipeline Telegram (Automático)
 cron 12 h (11:00, 23:00 UTC) → `GET licitaciones.json?estado=activas&ticket=$MP_TICKET`
+→ guardar el catálogo completo en `items` (ingesta central; no en dry-run)
 → filtrar por keywords sobre `Nombre` (`include` y `exclude` de raíz en `config.yaml`)
-→ descartar IDs ya presentes en `sent(code)` (SQLite `state.db`)
+→ descartar IDs ya presentes en `sent(code)` (1 consulta; Supabase o SQLite)
 → ordenar por cierre más próximo
 → si `max_per_run > 0`, limitar; si `max_per_run = 0`, procesar todas
 → particionar en mensajes de ≤ 3.800 caracteres con encabezado "Mapache: N licitaciones nuevas (i/total)" y pie "Fuente: Dirección ChileCompra"

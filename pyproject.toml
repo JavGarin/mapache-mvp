@@ -13,6 +13,7 @@ dependencies = [
     "fastapi>=0.110",
     "uvicorn>=0.28",
     "tzdata>=2024.1",  # zoneinfo America/Santiago en Windows (sin base del SO)
+    "psycopg[binary]>=3.2",  # PostgreSQL (Supabase): estado e ingesta
 ]
 
 [project.optional-dependencies]

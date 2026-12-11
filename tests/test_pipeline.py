@@ -496,3 +496,54 @@ def test_cli_main_dry_run_y_seed(
     assert code_seed == 0
     out_seed = capsys.readouterr().out
     assert "[SEED]" in out_seed
+
+
+def test_pipeline_guarda_catalogo_completo_en_items(db: sqlite3.Connection) -> None:
+    """Ingesta central: guarda TODAS las licitaciones obtenidas, no solo las que
+    coinciden, para filtrar después por perfil sin volver a llamar a la API."""
+    result = run_pipeline(
+        config=make_config(),
+        conn=db,
+        notifier=MockNotifier(),
+        fixture_path=FIXTURE_PATH,
+        now_fn=lambda: FIXED_NOW,
+    )
+    (n_items,) = db.execute("SELECT COUNT(*) FROM items").fetchone()
+    assert n_items == result.total_fetched > result.matched
+
+
+def test_pipeline_dry_run_no_guarda_items(db: sqlite3.Connection) -> None:
+    """dry-run no persiste nada, tampoco el catálogo."""
+    run_pipeline(
+        config=make_config(),
+        conn=db,
+        notifier=MockNotifier(),
+        fixture_path=FIXTURE_PATH,
+        dry_run=True,
+        now_fn=lambda: FIXED_NOW,
+    )
+    assert db.execute("SELECT COUNT(*) FROM items").fetchone() == (0,)
+
+
+def test_cli_usa_database_url_solo_sin_db_explicito(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--db fuerza SQLite (tests nunca tocan Supabase); sin --db usa DATABASE_URL."""
+    import mapache.__main__ as cli
+
+    fixture = tmp_path / "f.json"
+    fixture.write_text(json.dumps({"Listado": []}), encoding="utf-8")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/d")
+    calls: list[dict] = []
+
+    def fake_connect(database_url: str, sqlite_path: Path) -> sqlite3.Connection:
+        calls.append({"url": database_url, "path": sqlite_path})
+        return open_db(tmp_path / "fake.db")
+
+    monkeypatch.setattr(cli, "connect", fake_connect)
+    base = ["--dry-run", "--fixture", str(fixture)]
+
+    assert cli.main([*base, "--db", str(tmp_path / "x.db")]) == 0
+    assert cli.main(base) == 0
+    assert calls[0]["url"] == ""
+    assert calls[1]["url"] == "postgresql://u:p@h:5432/d"

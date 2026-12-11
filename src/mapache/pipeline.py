@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,7 +31,7 @@ from mapache.client import Licitacion, fetch_active, parse_licitaciones
 from mapache.config import AppConfig
 from mapache.matcher import matches
 from mapache.notifier import Notifier, build_messages_with_lics
-from mapache.store import is_new, mark_sent
+from mapache.store import Conn, filter_new, mark_sent, upsert_licitaciones
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +65,7 @@ def _sort_by_cierre(licitaciones: list[Licitacion]) -> list[Licitacion]:
 
 def run_pipeline(
     config: AppConfig,
-    conn: sqlite3.Connection,
+    conn: Conn,
     notifier: Notifier,
     fixture_path: Path | None = None,
     dry_run: bool = False,
@@ -77,7 +76,7 @@ def run_pipeline(
 
     Args:
         config: Configuración de la aplicación (keywords, max_per_run, secretos).
-        conn: Conexión abierta a SQLite (tabla sent).
+        conn: Conexión SQLite o PostgreSQL (``store.connect``).
         notifier: Implementación de Notifier para emitir mensajes.
         fixture_path: Ruta a JSON local opcional (si se omite, consulta la API).
         dry_run: Si es True, no persiste en DB y emite al notifier suministrado.
@@ -100,6 +99,10 @@ def run_pipeline(
     total_fetched = len(licitaciones)
     logger.info("Total de licitaciones obtenidas: %d", total_fetched)
 
+    # 1b. Ingesta central: guardar el catálogo completo (no en dry-run)
+    if not dry_run:
+        upsert_licitaciones(conn, licitaciones, now=now_fn())
+
     # 2. Filtrar por keywords
     matching_lics = [
         lic
@@ -110,7 +113,8 @@ def run_pipeline(
     logger.info("Licitaciones que coinciden con keywords: %d", matched_count)
 
     # 3. Filtrar las que nunca han sido enviadas
-    new_lics = [lic for lic in matching_lics if is_new(conn, lic.codigo_externo)]
+    nuevos = set(filter_new(conn, [lic.codigo_externo for lic in matching_lics]))
+    new_lics = [lic for lic in matching_lics if lic.codigo_externo in nuevos]
     new_count = len(new_lics)
     logger.info("Licitaciones nuevas (no enviadas previamente): %d", new_count)
 

@@ -19,14 +19,18 @@ licitaciones nuevas con **enlace directo** a la ficha. Rápido, simple, cero fri
 - No construir multiusuario/pagos/auth hasta que esté en `plan.md`.
 
 ## Stack (no cambiar ni agregar dependencias sin justificarlo en progress.md)
-Python 3.12 · `sqlite3` · `requests` · `PyYAML` · `fastapi` · `uvicorn` · `pytest` · `ruff`.
-Telegram Bot API por HTTP directo (interfaz `Notifier`). Estado `state.db` en
-`actions/cache`. Web en `127.0.0.1:8000`, HTML único sin frameworks JS.
+Python 3.12 · `requests` · `PyYAML` · `fastapi` · `uvicorn` · `psycopg` · `pytest` · `ruff`.
+Base de datos: **Supabase (PostgreSQL)** vía `DATABASE_URL` (pooler, modo sesión);
+sin `DATABASE_URL`, SQLite local `state.db`. SQL portable en `store.py`; esquema
+Postgres en `supabase/migrations/` (RLS activo). Tests: siempre SQLite, nunca Supabase.
+Telegram Bot API por HTTP directo (interfaz `Notifier`). Web en `127.0.0.1:8000`,
+HTML único sin frameworks JS.
 
 ## Estructura
 ```
 src/mapache/{__main__,config,client,compra_agil,matcher,store,notifier,pipeline,web}.py
 tests/            # espeja src/; fixtures en tests/fixtures; archivos solo en tmp_path
+supabase/migrations/  # esquema PostgreSQL versionado (aplicar antes de desplegar)
 scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms, probe)
 config.yaml       # keywords y parámetros (versionado) · .env → secretos (ignorado)
 .github/workflows/run.yml   # cron Telegram
