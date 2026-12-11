@@ -36,6 +36,8 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 ## Presupuesto de Solicitudes y Reintentos
 - Pipeline Telegram: ≤ 2 solicitudes por ejecución. Límite del proveedor: 10.000/día.
 - Web: 0 solicitudes (lee la base).
+- La marca de agua de Compra Ágil avanza solo tras avisar el lote; si Telegram falla, la
+  corrida siguiente lo relee y `sent` evita repetidos.
 - Ingesta Compra Ágil (bot): incremental desde la marca de agua (~63 páginas cada 12 h;
   primera carga 48 h, ~130 páginas), tope 200 páginas.
 - Reintentos: 2 con backoff (2 s, 6 s) solo ante 5xx o timeout. 4xx falla de inmediato.

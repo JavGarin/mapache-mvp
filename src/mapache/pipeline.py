@@ -199,7 +199,9 @@ def sync_compra_agil(
     now_fn: Callable[[], str] = _utc_now_iso,
     fetch_fn: Callable[..., FetchResult] = fetch_publicadas_desde,
 ) -> list[CompraAgil]:
-    """Ingesta incremental de Compra Ágil en ``items`` con marca de agua.
+    """Ingesta incremental de Compra Ágil en ``items`` desde la marca de agua.
+
+    No avanza la marca: hazlo con ``confirmar_compra_agil`` tras avisar.
 
     La marca de agua es la ``fecha_publicacion`` más reciente vista, en hora de
     Chile y formato ``YYYY-MM-DDTHH:MM:SS`` (el que acepta ``publicado_desde``).
@@ -227,14 +229,26 @@ def sync_compra_agil(
         logger.info("Compra Ágil: sin publicaciones nuevas desde %s.", desde)
         return []
 
-    now = now_fn()
-    upsert_compras_agiles(conn, result.items, now=now)
-    publicadas = [ca.publicacion for ca in result.items if ca.publicacion]
-    if publicadas:
-        # "YYYY-MM-DD HH:MM" ordena lexicográficamente igual que cronológicamente
-        set_watermark(conn, FUENTE_CA, max(publicadas).replace(" ", "T") + ":00", now)
+    upsert_compras_agiles(conn, result.items, now=now_fn())
     logger.info("Compra Ágil: %d guardadas desde %s.", len(result.items), desde)
     return result.items
+
+
+def confirmar_compra_agil(
+    conn: Conn,
+    items: list[CompraAgil],
+    now_fn: Callable[[], str] = _utc_now_iso,
+) -> None:
+    """Avanza la marca de agua hasta la publicación más reciente de ``items``.
+
+    Se llama solo después de avisar el lote: si Telegram falla, la corrida
+    siguiente lo relee y la tabla ``sent`` evita repetir lo ya enviado.
+    """
+    publicadas = [ca.publicacion for ca in items if ca.publicacion]
+    if publicadas:
+        # "YYYY-MM-DD HH:MM" ordena lexicográficamente igual que cronológicamente
+        marca = max(publicadas).replace(" ", "T") + ":00"
+        set_watermark(conn, FUENTE_CA, marca, now_fn())
 
 
 def notificar_compra_agil(

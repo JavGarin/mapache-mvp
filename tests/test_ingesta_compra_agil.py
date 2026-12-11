@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -13,7 +14,12 @@ from mapache.compra_agil import (
     FetchResult,
     parse_compra_agil,
 )
-from mapache.pipeline import sync_compra_agil
+from mapache.notifier import NotifierError
+from mapache.pipeline import (
+    confirmar_compra_agil,
+    notificar_compra_agil,
+    sync_compra_agil,
+)
 from mapache.store import get_watermark, open_db, set_watermark, upsert_compras_agiles
 
 # 19:52 UTC = 16:52 en Santiago (UTC-3 en diciembre)
@@ -108,14 +114,16 @@ def test_sync_sin_marca_de_agua_carga_ultimas_48_horas(
 ) -> None:
     """Primera vez: desde = ahora en Chile - 48 h, en el formato que acepta la API."""
     fetch = _fetch_ok([_ca("A", "2026-12-11 16:49"), _ca("B", "2026-12-11 16:30")])
-    n = len(sync_compra_agil(db, ticket="t", now_fn=lambda: NOW, fetch_fn=fetch))
+    items = sync_compra_agil(db, ticket="t", now_fn=lambda: NOW, fetch_fn=fetch)
 
-    assert n == 2
+    assert len(items) == 2
     assert fetch.call_args.args[1] == "2026-12-09T16:52:00"
     assert db.execute(
         "SELECT COUNT(*) FROM items WHERE source = 'compra_agil'"
     ).fetchone() == (2,)
-    # Marca de agua = publicación más reciente vista
+    # La marca avanza solo al confirmar: publicación más reciente vista
+    assert get_watermark(db, "compra_agil") is None
+    confirmar_compra_agil(db, items, now_fn=lambda: NOW)
     assert get_watermark(db, "compra_agil") == "2026-12-11T16:49:00"
 
 
@@ -123,7 +131,8 @@ def test_sync_con_marca_de_agua_continua_desde_ella(db: sqlite3.Connection) -> N
     set_watermark(db, "compra_agil", "2026-12-11T08:00:00", now=NOW)
     fetch = _fetch_ok([_ca("A", "2026-12-11 09:15")])
 
-    sync_compra_agil(db, ticket="t", now_fn=lambda: NOW, fetch_fn=fetch)
+    items = sync_compra_agil(db, ticket="t", now_fn=lambda: NOW, fetch_fn=fetch)
+    confirmar_compra_agil(db, items, now_fn=lambda: NOW)
 
     assert fetch.call_args.args[1] == "2026-12-11T08:00:00"
     assert get_watermark(db, "compra_agil") == "2026-12-11T09:15:00"
@@ -132,11 +141,10 @@ def test_sync_con_marca_de_agua_continua_desde_ella(db: sqlite3.Connection) -> N
 def test_sync_sin_resultados_no_mueve_marca(db: sqlite3.Connection) -> None:
     set_watermark(db, "compra_agil", "2026-12-11T08:00:00", now=NOW)
 
-    n = len(
-        sync_compra_agil(db, ticket="t", now_fn=lambda: NOW, fetch_fn=_fetch_ok([]))
-    )
+    items = sync_compra_agil(db, ticket="t", now_fn=lambda: NOW, fetch_fn=_fetch_ok([]))
+    confirmar_compra_agil(db, items, now_fn=lambda: NOW)
 
-    assert n == 0
+    assert items == []
     assert get_watermark(db, "compra_agil") == "2026-12-11T08:00:00"
 
 
@@ -270,8 +278,6 @@ def _cas() -> list[CompraAgil]:
 def test_notificar_envia_coincidencias_abiertas_ordenadas_con_ficha(
     db: sqlite3.Connection,
 ) -> None:
-    from mapache.pipeline import notificar_compra_agil
-
     spy = _Spy()
     n = notificar_compra_agil(
         db, _cas(), _cfg(["sitio web", "software"]), spy, now_fn=lambda: NOW
@@ -290,8 +296,6 @@ def test_notificar_envia_coincidencias_abiertas_ordenadas_con_ficha(
 
 
 def test_notificar_no_repite_enviadas(db: sqlite3.Connection) -> None:
-    from mapache.pipeline import notificar_compra_agil
-
     cfg = _cfg(["sitio web", "software"])
     notificar_compra_agil(db, _cas(), cfg, _Spy(), now_fn=lambda: NOW)
     spy = _Spy()
@@ -318,8 +322,6 @@ def test_notificar_seed_marca_sin_enviar(db: sqlite3.Connection) -> None:
 
 
 def test_notificar_sin_include_no_envia(db: sqlite3.Connection) -> None:
-    from mapache.pipeline import notificar_compra_agil
-
     spy = _Spy()
     assert notificar_compra_agil(db, _cas(), _cfg([]), spy, now_fn=lambda: NOW) == 0
     assert spy.messages == []
@@ -344,3 +346,55 @@ def test_cli_primera_sincronizacion_es_seed_de_avisos(
     conn.close()
     assert cli.main(["--db", str(db_path)]) == 0
     assert notificar.call_args.kwargs["seed"] is False
+
+
+def test_cli_fallo_de_telegram_no_pierde_avisos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: si el envío falla, la corrida siguiente relee el lote y avisa."""
+    import mapache.__main__ as cli
+
+    _stub_cli(monkeypatch, tmp_path)
+    monkeypatch.setattr(cli, "load_config", MagicMock(return_value=_cfg(["compra"])))
+    telegram = MagicMock()
+    telegram.send.side_effect = [NotifierError("Telegram caído"), None]
+    monkeypatch.setattr(cli, "TelegramNotifier", MagicMock(return_value=telegram))
+
+    # La segunda adelanta la marca de agua más allá de la primera.
+    publicadas = [
+        _ca("2-2-COT26", "2026-12-11 15:30"),
+        _ca("1-1-COT26", "2026-12-11 15:00"),
+    ]
+
+    def fetch(_ticket: str, desde: str, **_: object) -> FetchResult:
+        """Como la API: solo devuelve lo publicado desde la marca de agua."""
+        items = [
+            ca for ca in publicadas if f"{ca.publicacion.replace(' ', 'T')}:00" >= desde
+        ]
+        return FetchResult(items, 1, len(items), truncated=False)
+
+    monkeypatch.setattr(
+        cli,
+        "sync_compra_agil",
+        partial(sync_compra_agil, now_fn=lambda: NOW, fetch_fn=fetch),
+    )
+    monkeypatch.setattr(
+        cli,
+        "notificar_compra_agil",
+        partial(notificar_compra_agil, now_fn=lambda: NOW),
+    )
+    db_path = tmp_path / "s.db"
+    conn = open_db(db_path)
+    set_watermark(conn, "compra_agil", "2026-12-11T08:00:00", now=NOW)
+    conn.close()
+
+    assert cli.main(["--db", str(db_path)]) == 1
+    assert cli.main(["--db", str(db_path)]) == 0
+    assert telegram.send.call_count == 2
+    reenviado = telegram.send.call_args.args[0]
+    assert "1-1-COT26" in reenviado
+    assert "2-2-COT26" in reenviado
+
+    conn = open_db(db_path)
+    assert get_watermark(conn, "compra_agil") == "2026-12-11T15:30:00"
+    conn.close()
