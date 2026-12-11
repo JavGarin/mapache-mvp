@@ -14,6 +14,9 @@ cron 12 h (11:00, 23:00 UTC) → `GET licitaciones.json?estado=activas&ticket=$M
 → particionar en mensajes de ≤ 3.800 caracteres con encabezado "Mapache: N licitaciones nuevas (i/total)" y pie "Fuente: Dirección ChileCompra"
 → enviar por Telegram Bot API y registrar en DB solo los mensajes despachados con éxito.
 
+Si falla cualquier paso del workflow, un último paso (`curl`, sin Python) avisa a Telegram
+con el enlace a la ejecución. Un fallo solo de Compra Ágil (API) queda como advertencia.
+
 ## Flujo Web Local (Manual)
 `POST /api/search` lee la tabla `items` (Supabase con `DATABASE_URL`; si no, `state.db`).
 Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.

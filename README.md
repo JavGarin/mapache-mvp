@@ -2,6 +2,23 @@
 
 Bot automatizado que consulta la API de Mercado Público (ChileCompra), filtra licitaciones de desarrollo de software y tecnología, y Compras Ágiles de desarrollo de software y tecnología, y notifica las nuevas vía Telegram.
 
+Incluye además una web local para consultar las licitaciones y Compras Ágiles abiertas.
+
+## Uso local
+
+Requiere Python 3.12 o superior.
+
+```bash
+pip install -e ".[dev]"
+cp .env.example .env               # completar los valores; nunca versionar .env
+python -m mapache --dry-run        # muestra los avisos en consola, sin enviar
+python -m mapache.web              # web en http://127.0.0.1:8000
+bash .agents/harness/verify.sh     # lint, formato y tests
+```
+
+La web lee la base de datos y no llama a la API: los datos tienen hasta 12 horas.
+Las palabras clave de cada fuente se editan en `config.yaml`.
+
 ## Configuración de Secretos
 
 En el repositorio de GitHub, ir a **Settings** → **Secrets and variables** → **Actions** → **New repository secret** y definir:
@@ -33,6 +50,18 @@ Esto almacena las licitaciones activas coincidentes en la base de datos (Supabas
 - El workflow corre automáticamente cada 12 horas, 11:00 y 23:00 UTC (`0 11,23 * * *`).
 - El estado (avisos enviados) y el catálogo completo de licitaciones viven en Supabase.
 - Para inspeccionar el resultado, ir a la pestaña **Actions**, abrir la ejecución deseada y desplegar el paso **Ejecutar bot**. En los logs se detallan licitaciones obtenidas, coincidencias y total de mensajes enviados.
+
+## Si una ejecución falla
+
+El bot envía a Telegram un aviso con el enlace a la ejecución fallida. Pasos habituales:
+
+1. Abrir el enlace y revisar el paso en rojo.
+2. Corregir la causa (secreto ausente o vencido, API caída, base de datos inaccesible).
+3. Usar **Re-run jobs**. Los avisos ya enviados no se repiten.
+
+Si el problema es el propio Telegram (token o chat inválido), el aviso no llega: revisar
+la pestaña **Actions**. Un fallo solo de Compra Ágil no detiene la ejecución ni genera
+este aviso; queda como advertencia en el log y se reintenta en la siguiente corrida.
 
 ## Fuente de datos
 
