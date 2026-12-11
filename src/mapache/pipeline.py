@@ -28,7 +28,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from mapache.client import Licitacion, fetch_active, parse_licitaciones
-from mapache.compra_agil import TZ_SANTIAGO, FetchResult, fetch_publicadas_desde
+from mapache.compra_agil import (
+    TZ_SANTIAGO,
+    CompraAgil,
+    FetchResult,
+    fetch_publicadas_desde,
+)
 from mapache.config import AppConfig
 from mapache.matcher import matches
 from mapache.notifier import Notifier, build_messages_with_lics
@@ -193,7 +198,7 @@ def sync_compra_agil(
     ticket: str,
     now_fn: Callable[[], str] = _utc_now_iso,
     fetch_fn: Callable[..., FetchResult] = fetch_publicadas_desde,
-) -> int:
+) -> list[CompraAgil]:
     """Ingesta incremental de Compra Ágil en ``items`` con marca de agua.
 
     La marca de agua es la ``fecha_publicacion`` más reciente vista, en hora de
@@ -202,7 +207,7 @@ def sync_compra_agil(
     los deja igual (idempotente).
 
     Returns:
-        Cantidad de Compras Ágiles guardadas.
+        Las Compras Ágiles leídas y guardadas en esta sincronización.
     """
     desde = get_watermark(conn, FUENTE_CA)
     if not desde:
@@ -220,7 +225,7 @@ def sync_compra_agil(
         )
     if not result.items:
         logger.info("Compra Ágil: sin publicaciones nuevas desde %s.", desde)
-        return 0
+        return []
 
     now = now_fn()
     upsert_compras_agiles(conn, result.items, now=now)
@@ -229,4 +234,56 @@ def sync_compra_agil(
         # "YYYY-MM-DD HH:MM" ordena lexicográficamente igual que cronológicamente
         set_watermark(conn, FUENTE_CA, max(publicadas).replace(" ", "T") + ":00", now)
     logger.info("Compra Ágil: %d guardadas desde %s.", len(result.items), desde)
-    return len(result.items)
+    return result.items
+
+
+def notificar_compra_agil(
+    conn: Conn,
+    items: list[CompraAgil],
+    config: AppConfig,
+    notifier: Notifier,
+    now_fn: Callable[[], str] = _utc_now_iso,
+    seed: bool = False,
+) -> int:
+    """Avisa por Telegram las Compras Ágiles nuevas que coinciden con el perfil.
+
+    Filtra con ``compra_agil.include``/``exclude``, descarta las ya cerradas y
+    las ya enviadas (tabla ``sent``). Con ``seed`` solo las marca, sin enviar
+    (primera carga de 48 h: evita inundar el chat). Marca en ``sent`` solo las
+    de mensajes enviados con éxito.
+
+    Returns:
+        Cantidad de Compras Ágiles avisadas.
+    """
+    ca_cfg = config.compra_agil
+    now = now_fn()
+    ahora = datetime.fromisoformat(now)
+    abiertas = [
+        ca
+        for ca in items
+        if matches(ca.nombre, ca_cfg.include, ca_cfg.exclude)
+        and (not ca.cierre or datetime.fromisoformat(ca.cierre) > ahora)
+    ]
+    nuevos = set(filter_new(conn, [ca.codigo for ca in abiertas]))
+    candidatas = [ca for ca in abiertas if ca.codigo in nuevos]
+
+    if seed:
+        for ca in candidatas:
+            mark_sent(conn, ca.codigo, now)
+        logger.info("Compra Ágil (seed): %d marcadas sin avisar.", len(candidatas))
+        return 0
+
+    candidatas.sort(key=lambda ca: ca.cierre or "9999")
+    if config.max_per_run:
+        candidatas = candidatas[: config.max_per_run]
+
+    enviadas = 0
+    for texto, bloque in build_messages_with_lics(
+        candidatas, etiqueta="Compras Ágiles nuevas"
+    ):
+        notifier.send(texto)
+        for ca in bloque:
+            mark_sent(conn, ca.codigo, now_fn())
+        enviadas += len(bloque)
+    logger.info("Compra Ágil: %d avisadas.", enviadas)
+    return enviadas

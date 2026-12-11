@@ -9,9 +9,9 @@ Funciones de construcción de mensajes:
 - ``format_message``: formatea una sola licitación como "Nombre\\nURL".
 - ``build_messages_with_lics``: parte una lista de licitaciones en bloques de
   ≤ ``MAX_MSG_CHARS`` caracteres sin cortar una licitación a la mitad.  Cada
-  bloque lleva un encabezado "Mapache: N licitaciones nuevas (i/total mensajes)".
-  Devuelve ``list[tuple[str, list[Licitacion]]]`` para permitir que el pipeline
-  marque en DB solo las licitaciones de los mensajes que se enviaron con éxito.
+  bloque lleva un encabezado "Mapache: N <etiqueta> (i/total mensajes)". Sirve
+  para licitaciones y Compras Ágiles (``Aviso``: ``nombre`` y ``url``). Devuelve
+  ``(texto, avisos)`` por mensaje para marcar en DB solo los enviados con éxito.
 """
 
 from __future__ import annotations
@@ -22,9 +22,18 @@ from typing import Protocol, runtime_checkable
 
 import requests
 
-from mapache.client import Licitacion
-
 logger = logging.getLogger(__name__)
+
+
+class Aviso(Protocol):
+    """Lo mínimo para avisar: licitación o Compra Ágil."""
+
+    @property
+    def nombre(self) -> str: ...
+
+    @property
+    def url(self) -> str: ...
+
 
 DEFAULT_TELEGRAM_TIMEOUT = 10  # segundos
 MAX_MSG_CHARS = 3800  # límite de caracteres por mensaje de Telegram (margen < 4096)
@@ -46,15 +55,16 @@ class Notifier(Protocol):
         ...
 
 
-def format_message(licitacion: Licitacion) -> str:
+def format_message(licitacion: Aviso) -> str:
     """Formatea la licitación según la especificación: {Nombre}\\n{URL}."""
     return f"{licitacion.nombre}\n{licitacion.url}"
 
 
-def build_messages_with_lics(
-    licitaciones: list[Licitacion],
+def build_messages_with_lics[A: Aviso](
+    licitaciones: list[A],
     max_chars: int = MAX_MSG_CHARS,
-) -> list[tuple[str, list[Licitacion]]]:
+    etiqueta: str = "licitaciones nuevas",
+) -> list[tuple[str, list[A]]]:
     """Parte una lista de licitaciones en bloques de ≤ ``max_chars`` caracteres.
 
     Nunca corta una licitación a la mitad. Cada bloque incluye un encabezado:
@@ -74,12 +84,12 @@ def build_messages_with_lics(
 
     total = len(licitaciones)
     # Encabezado de referencia para estimar tamaño (sobrestima ligeramente)
-    _ref_header = f"Mapache: {total} licitaciones nuevas (99/99)\n\n"
+    _ref_header = f"Mapache: {total} {etiqueta} (99/99)\n\n"
     header_budget = len(_ref_header) + len(_FOOTER)
 
     # Primera pasada: agrupar licitaciones en bloques respetando max_chars
-    blocks: list[list[Licitacion]] = []
-    current: list[Licitacion] = []
+    blocks: list[list[A]] = []
+    current: list[A] = []
     current_len = header_budget  # reserva para el encabezado
 
     for lic in licitaciones:
@@ -97,9 +107,9 @@ def build_messages_with_lics(
     num_msgs = len(blocks)
 
     # Segunda pasada: construir textos con encabezado correcto
-    result: list[tuple[str, list[Licitacion]]] = []
+    result: list[tuple[str, list[A]]] = []
     for i, block in enumerate(blocks, 1):
-        header = f"Mapache: {total} licitaciones nuevas ({i}/{num_msgs})\n\n"
+        header = f"Mapache: {total} {etiqueta} ({i}/{num_msgs})\n\n"
         body = "\n\n".join(format_message(lic) for lic in block)
         result.append((header + body + _FOOTER, block))
 

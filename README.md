@@ -1,6 +1,6 @@
 # Mapache
 
-Bot automatizado que consulta la API de Mercado Público (ChileCompra), filtra licitaciones de desarrollo de software y tecnología, y notifica las más próximas a cerrar vía Telegram.
+Bot automatizado que consulta la API de Mercado Público (ChileCompra), filtra licitaciones de desarrollo de software y tecnología, y Compras Ágiles de desarrollo de software y tecnología, y notifica las nuevas vía Telegram.
 
 ## Configuración de Secretos
 

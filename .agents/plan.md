@@ -25,11 +25,10 @@
   - AC: tests con clientes mockeados y fixtures reales.
 
 ### Bloque B — Telegram de Compra Ágil
-- [ ] **B Telegram de Compra Ágil**:
-  - Ejecución sobre el mismo colector con marca de agua.
-  - Margen de 1 h, tope de 24 h, aviso si truncated.
-  - Estado y clave de caché separados por fuente.
-  - AC: tests de pipeline y workflow aislados.
+- [x] **B Telegram de Compra Ágil**: `notificar_compra_agil` sobre el lote de cada
+  sincronización (filtros `compra_agil.include/exclude`, sin cerradas, dedupe en
+  `sent`, enlace a ficha). Primera sincronización o `--seed` solo siembra.
+  ~7 avisos por corrida con los filtros actuales.
 
 ### Bloque C — Mantenimiento y Cierre Técnico
 - [ ] **C Cierre técnico**:

@@ -15,8 +15,13 @@ from mapache.client import ClientError
 from mapache.compra_agil import CompraAgilError
 from mapache.config import ConfigError, load_config
 from mapache.notifier import ConsoleNotifier, NotifierError, TelegramNotifier
-from mapache.pipeline import run_pipeline, sync_compra_agil
-from mapache.store import connect
+from mapache.pipeline import (
+    FUENTE_CA,
+    notificar_compra_agil,
+    run_pipeline,
+    sync_compra_agil,
+)
+from mapache.store import connect, get_watermark
 
 logger = logging.getLogger("mapache")
 
@@ -112,11 +117,21 @@ def main(argv: list[str] | None = None) -> int:
             )
             # Ingesta de Compra Ágil (solo contra la API real y persistiendo).
             # Un fallo aquí no anula el aviso de licitaciones ya enviado.
+            # La primera sincronización (48 h) solo siembra los avisos.
             if fixture_path is None and not args.dry_run:
+                primera = get_watermark(conn, FUENTE_CA) is None
                 try:
-                    sync_compra_agil(conn, ticket=config.mp_ticket)
+                    items_ca = sync_compra_agil(conn, ticket=config.mp_ticket)
                 except CompraAgilError as exc:
                     logger.warning("Compra Ágil no sincronizada: %s", exc)
+                else:
+                    notificar_compra_agil(
+                        conn,
+                        items_ca,
+                        config,
+                        notifier,
+                        seed=args.seed or primera,
+                    )
         finally:
             conn.close()
 

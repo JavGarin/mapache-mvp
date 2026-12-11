@@ -53,6 +53,11 @@ class CompraAgil:
     cierre: str  # ISO UTC string ("YYYY-MM-DDTHH:MM:SSZ"), vacío si ausente
     publicacion: str = ""  # "YYYY-MM-DD HH:MM" tal cual la API (hora de Chile)
 
+    @property
+    def url(self) -> str:
+        """Enlace a la ficha pública (mismo contrato que ``Licitacion.url``)."""
+        return ficha_url(self.codigo)
+
 
 @dataclass(frozen=True)
 class CompraAgilDetalle:
