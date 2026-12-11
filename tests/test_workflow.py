@@ -2,11 +2,19 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).parent.parent
 WORKFLOW_FILE = REPO_ROOT / ".github" / "workflows" / "run.yml"
+CI_FILE = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 README_FILE = REPO_ROOT / "README.md"
+
+
+def _pasos(path: Path, job: str) -> list[dict]:
+    """Pasos de un job del workflow."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return data["jobs"][job]["steps"]
 
 
 def test_workflow_yaml_valido_y_completo():
@@ -82,6 +90,35 @@ def test_workflow_yaml_valido_y_completo():
     assert "${{ secrets.DATABASE_URL }}" in normal_env.get("DATABASE_URL", "")
 
 
+@pytest.mark.parametrize(("path", "job"), [(WORKFLOW_FILE, "run"), (CI_FILE, "verify")])
+def test_actions_usan_node_24(path: Path, job: str) -> None:
+    """checkout v7 y setup-python v7 corren sobre Node 24."""
+    usos = [p["uses"] for p in _pasos(path, job) if "uses" in p]
+    assert usos == ["actions/checkout@v7", "actions/setup-python@v7"]
+
+
+def test_fallo_avisa_por_telegram_con_enlace() -> None:
+    """El último paso avisa el fallo de cualquier paso previo, sin usar Python."""
+    paso = _pasos(WORKFLOW_FILE, "run")[-1]
+    assert paso.get("if") == "${{ failure() }}"
+
+    env = paso["env"]
+    assert env["TELEGRAM_TOKEN"] == "${{ secrets.TELEGRAM_TOKEN }}"
+    assert env["TELEGRAM_CHAT_ID"] == "${{ secrets.TELEGRAM_CHAT_ID }}"
+    assert env["RUN_URL"] == (
+        "${{ github.server_url }}/${{ github.repository }}"
+        "/actions/runs/${{ github.run_id }}"
+    )
+
+    script = paso["run"]
+    assert "api.telegram.org" in script
+    assert "$RUN_URL" in script
+    # Python puede ser justamente lo que falló (instalación).
+    assert "python" not in script
+    # Los secretos solo entran por env, nunca interpolados en el script.
+    assert "${{" not in script
+
+
 def test_evaluacion_condicion_cron_y_dispatch():
     """Valida la lógica de evaluación de inputs.seed para cron y dispatch.
 
@@ -119,3 +156,13 @@ def test_readme_documenta_secretos_seed_y_logs():
     assert "TELEGRAM_CHAT_ID" in content
     assert "seed" in content.lower()
     assert "log" in content.lower() or "actions" in content.lower()
+
+
+def test_readme_documenta_uso_local_y_fallos() -> None:
+    """README cubre instalación, web local, verificación y aviso de fallos."""
+    content = README_FILE.read_text(encoding="utf-8")
+    assert 'pip install -e ".[dev]"' in content
+    assert "python -m mapache --dry-run" in content
+    assert "python -m mapache.web" in content
+    assert "verify.sh" in content
+    assert "## Si una ejecución falla" in content

@@ -32,11 +32,12 @@
   ~7 avisos por corrida con los filtros actuales.
 
 ### Bloque C — Mantenimiento y Cierre Técnico
-- [ ] **C Cierre técnico**:
-  - Actualización de actions a Node 24 (checkout, setup-python, cache).
-  - Paso `if: failure()` con notificación a Telegram y enlace a la ejecución fallida.
-  - README final y prueba de humo integral con fixtures.
-  - AC: tests de workflow y verify.sh en verde.
+- [x] **C Cierre técnico**: `checkout@v7` y `setup-python@v7` (Node 24), aviso a Telegram
+  con enlace si falla la ejecución, README final y prueba de humo (`tests/test_humo.py`).
+- [ ] **C2 Avisos de Compra Ágil perdidos si falla Telegram**: `sync_compra_agil` avanza la
+  marca de agua antes de `notificar_compra_agil`; si el envío falla, la corrida siguiente
+  no relee esas publicaciones y no se avisan.
+  - AC: test que falle el envío, repita la corrida y compruebe que el aviso llega.
 
 ### Backlog
 - Monto, organismo comprador, región en Web UI.
