@@ -31,13 +31,14 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Restaurar estado previo
-        uses: actions/cache/restore@v4
-        with:
-          path: state.db
-          key: state-${{ github.run_id }}
-          restore-keys: |
-            state-
+      - name: Verificar base de datos configurada
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Falta el secreto DATABASE_URL (Supabase). Sin él, el estado se perdería y se reenviarían avisos."
+            exit 1
+          fi
 
       - name: Instalar dependencias
         run: |
@@ -62,9 +63,3 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m mapache
 
-      - name: Guardar estado
-        uses: actions/cache/save@v4
-        if: always()
-        with:
-          path: state.db
-          key: state-${{ github.run_id }}

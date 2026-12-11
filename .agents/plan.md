@@ -13,8 +13,8 @@
   - [x] A2a: store portable SQLite/PostgreSQL (`connect`, `filter_new`,
     `upsert_licitaciones`, marca de agua), migración `supabase/migrations`, pipeline
     guarda el catálogo completo, `DATABASE_URL` en CLI y workflow.
-  - [ ] A2b: aplicar migración en Supabase, secreto `DATABASE_URL`, seed y retirar
-    `actions/cache` tras validar.
+  - [x] A2b: migración aplicada, secreto `DATABASE_URL`, seed (4.093 items, 45
+    sent) y `actions/cache` retirado; el workflow falla si falta el secreto.
   - [ ] A2c: ingesta de Compra Ágil en `items` con marca de agua.
   - Tabla `notifications` (perfil/canal): recién cuando haya multiusuario.
   - La Web local lee del store y "Buscar" dispara sincronización incremental solo si los datos tienen más de N minutos de antigüedad.

@@ -9,8 +9,9 @@ En el repositorio de GitHub, ir a **Settings** → **Secrets and variables** →
 - `MP_TICKET`: Ticket de acceso de la API de Mercado Público.
 - `TELEGRAM_TOKEN`: Token HTTP del bot generado por @BotFather.
 - `TELEGRAM_CHAT_ID`: Identificador numérico del chat o canal receptor (ej. `-1001234567890`).
-- `DATABASE_URL` (opcional): cadena de conexión de Supabase, **pooler en modo sesión**
-  (Supabase → Connect → Session pooler). Sin ella, se usa `state.db` en `actions/cache`.
+- `DATABASE_URL` (obligatorio en Actions): cadena de conexión de Supabase, **pooler en
+  modo sesión** (Supabase → Connect → Direct → Session pooler, puerto 5432). El
+  workflow falla si falta. En local, sin ella se usa SQLite (`state.db`).
 
 Al activar `DATABASE_URL` por primera vez, ejecuta el seed (abajo) para no reenviar
 las licitaciones ya notificadas.
@@ -25,12 +26,12 @@ Antes de dejar activo el cron, se debe marcar en la base de datos el lote inicia
 4. Activar la opción **seed** (`true`).
 5. Ejecutar el workflow.
 
-Esto almacena las licitaciones activas coincidentes en la base de datos (Supabase o `state.db`) sin enviar mensajes a Telegram.
+Esto almacena las licitaciones activas coincidentes en la base de datos (Supabase) sin enviar mensajes a Telegram.
 
 ## Ejecución Programada y Logs
 
 - El workflow corre automáticamente cada 12 horas, 11:00 y 23:00 UTC (`0 11,23 * * *`).
-- Con `DATABASE_URL`, el estado y el catálogo completo de licitaciones viven en Supabase. Sin ella, `state.db` se persiste con `actions/cache`.
+- El estado (avisos enviados) y el catálogo completo de licitaciones viven en Supabase.
 - Para inspeccionar el resultado, ir a la pestaña **Actions**, abrir la ejecución deseada y desplegar el paso **Ejecutar bot**. En los logs se detallan licitaciones obtenidas, coincidencias y total de mensajes enviados.
 
 ## Fuente de datos

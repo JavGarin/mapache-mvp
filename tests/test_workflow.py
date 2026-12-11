@@ -55,18 +55,11 @@ def test_workflow_yaml_valido_y_completo():
     setup_step = next(s for s in steps if "actions/setup-python" in s.get("uses", ""))
     assert str(setup_step.get("with", {}).get("python-version")) == "3.12"
 
-    # actions/cache restore y save
-    restore_step = next(
-        s for s in steps if "actions/cache/restore" in s.get("uses", "")
-    )
-    assert restore_step.get("with", {}).get("path") == "state.db"
-    assert "state-${{ github.run_id }}" in restore_step.get("with", {}).get("key")
-    assert "state-" in restore_step.get("with", {}).get("restore-keys")
-
-    save_step = next(s for s in steps if "actions/cache/save" in s.get("uses", ""))
-    assert save_step.get("with", {}).get("path") == "state.db"
-    assert "state-${{ github.run_id }}" in save_step.get("with", {}).get("key")
-    assert save_step.get("if") == "always()"
+    # Estado en Supabase: sin actions/cache y falla si falta DATABASE_URL
+    assert not any("actions/cache" in u for u in step_uses)
+    guard = next(s for s in steps if "DATABASE_URL" in s.get("run", ""))
+    assert "${{ secrets.DATABASE_URL }}" in guard.get("env", {}).get("DATABASE_URL")
+    assert "exit 1" in guard.get("run")
 
     # Instalación con pip install -e .
     assert any("pip install -e ." in r for r in step_runs)
@@ -78,6 +71,7 @@ def test_workflow_yaml_valido_y_completo():
     assert "${{ secrets.MP_TICKET }}" in seed_env.get("MP_TICKET", "")
     assert "${{ secrets.TELEGRAM_TOKEN }}" in seed_env.get("TELEGRAM_TOKEN", "")
     assert "${{ secrets.TELEGRAM_CHAT_ID }}" in seed_env.get("TELEGRAM_CHAT_ID", "")
+    assert "${{ secrets.DATABASE_URL }}" in seed_env.get("DATABASE_URL", "")
 
     normal_step = next(s for s in steps if s.get("run") == "python -m mapache")
     assert normal_step.get("if") == "${{ !inputs.seed }}"
@@ -85,6 +79,7 @@ def test_workflow_yaml_valido_y_completo():
     assert "${{ secrets.MP_TICKET }}" in normal_env.get("MP_TICKET", "")
     assert "${{ secrets.TELEGRAM_TOKEN }}" in normal_env.get("TELEGRAM_TOKEN", "")
     assert "${{ secrets.TELEGRAM_CHAT_ID }}" in normal_env.get("TELEGRAM_CHAT_ID", "")
+    assert "${{ secrets.DATABASE_URL }}" in normal_env.get("DATABASE_URL", "")
 
 
 def test_evaluacion_condicion_cron_y_dispatch():
