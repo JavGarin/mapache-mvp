@@ -12,12 +12,17 @@ dependencies = [
     "PyYAML>=6.0",
     "fastapi>=0.110",
     "uvicorn>=0.28",
+    "tzdata>=2024.1",  # zoneinfo America/Santiago en Windows (sin base del SO)
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
     "ruff>=0.4",
+    # Cliente HTTP que usa fastapi.testclient: httpx (starlette < 1.0)
+    # o httpx2 (starlette >= 1.0).
+    "httpx>=0.27",
+    "httpx2>=2.0",
 ]
 
 [tool.setuptools.packages.find]
