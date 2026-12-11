@@ -17,6 +17,7 @@ from mapache.config import ConfigError, load_config
 from mapache.notifier import ConsoleNotifier, NotifierError, TelegramNotifier
 from mapache.pipeline import (
     FUENTE_CA,
+    confirmar_compra_agil,
     notificar_compra_agil,
     run_pipeline,
     sync_compra_agil,
@@ -132,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
                         notifier,
                         seed=args.seed or primera,
                     )
+                    # Solo tras avisar: si el envío falla, el lote se relee.
+                    confirmar_compra_agil(conn, items_ca)
         finally:
             conn.close()
 
