@@ -40,13 +40,18 @@ def test_parse_compra_agil_from_fixture() -> None:
     assert first.codigo == "2074-55-COT26"
     assert "PENDONES" in first.nombre
     assert first.estado == "publicada"
-    # 2026-11-03 11:00 UTC -> 2026-11-03T11:00:00+00:00
-    assert first.cierre == "2026-11-03T11:00:00+00:00"
+    # 2026-11-03 11:00 hora Chile (UTC-3) -> 14:00 UTC
+    assert first.cierre == "2026-11-03T14:00:00+00:00"
 
 
 def test_parse_fecha_cierre() -> None:
     """Verifica manejo de fechas válidas, vacías o malformadas."""
-    assert parse_fecha_cierre("2026-11-03 11:00") == "2026-11-03T11:00:00+00:00"
+    # La API entrega hora de Chile (verificado contra la ficha pública: 12:00
+    # en la API = "a las 12:00" en el portal). Se guarda en UTC.
+    assert parse_fecha_cierre("2026-11-03 11:00") == "2026-11-03T14:00:00+00:00"
+    assert parse_fecha_cierre("2026-12-14 12:00") == "2026-12-14T15:00:00+00:00"
+    # Invierno (UTC-4)
+    assert parse_fecha_cierre("2026-07-01 12:00") == "2026-07-01T16:00:00+00:00"
     assert parse_fecha_cierre("") == ""
     assert parse_fecha_cierre(None) == ""
     assert parse_fecha_cierre("fecha-invalida") == ""
@@ -499,3 +504,12 @@ def test_fetch_publicadas_pausa_entre_paginas() -> None:
         fetch_publicadas(ticket="t", max_pages=3, sleep_fn=sleep_fn)
 
     assert sleep_fn.call_args_list == [((1.0,),), ((1.0,),)]
+
+
+def test_ficha_url_publica_por_codigo() -> None:
+    from mapache.compra_agil import ficha_url
+
+    assert (
+        ficha_url("1180919-56-COT26")
+        == "https://buscador.mercadopublico.cl/ficha?code=1180919-56-COT26"
+    )

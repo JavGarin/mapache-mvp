@@ -20,7 +20,12 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from mapache.client import ClientError, Licitacion, fetch_active
-from mapache.compra_agil import CompraAgil, CompraAgilError, fetch_publicadas
+from mapache.compra_agil import (
+    CompraAgil,
+    CompraAgilError,
+    fetch_publicadas,
+    ficha_url,
+)
 from mapache.config import load_config
 from mapache.matcher import matches
 from mapache.pipeline import _sort_by_cierre
@@ -567,7 +572,8 @@ _HTML_SCRIPT = """\
         var caNoteLogin = document.getElementById('caNoteLogin');
         if (rawCA.length > 0) {
           var noteHtml =
-            'El detalle requiere iniciar sesi\u00f3n en Mercado P\u00fablico.';
+            'Cada t\u00edtulo abre la ficha p\u00fablica; para cotizar se requiere ' +
+            'iniciar sesi\u00f3n en Mercado P\u00fablico.';
           if (caSearchUrl) {
             noteHtml += ' <a href="' + escapeHtml(caSearchUrl) +
               '" target="_blank" rel="noopener noreferrer"' +
@@ -656,8 +662,9 @@ _HTML_SCRIPT = """\
       }
       el.innerHTML = filtered.map(function(it) {
         var uc = it.is_urgent ? 'urgent' : '';
-        var titleEl = caSearchUrl
-          ? '<a href="' + escapeHtml(caSearchUrl) +
+        var href = it.url || caSearchUrl;
+        var titleEl = href
+          ? '<a href="' + escapeHtml(href) +
             '" target="_blank" rel="noopener noreferrer" class="card-title">' +
             escapeHtml(it.nombre) + '</a>'
           : '<span class="card-title-plain">' + escapeHtml(it.nombre) + '</span>';
@@ -846,6 +853,7 @@ def search() -> dict[str, Any]:
             {
                 "codigo": ca.codigo,
                 "nombre": ca.nombre,
+                "url": ficha_url(ca.codigo),
                 "cierre": ca.cierre,
                 "cierre_fmt": ci["cierre_fmt"],
                 "relative": ci["relative"],

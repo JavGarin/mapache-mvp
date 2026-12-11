@@ -17,7 +17,7 @@ cron 12 h (11:00, 23:00 UTC) → `GET licitaciones.json?estado=activas&ticket=$M
 ## Flujo Web Local (Manual)
 `POST /api/search` consulta en paralelo/secuencia:
 1. **Licitaciones**: API v1 (`api.mercadopublico.cl`), filtrado con `include`/`exclude` global, ficha directa en `DetailsAcquisition.aspx`.
-2. **Compra Ágil**: API v2 Beta (`api2.mercadopublico.cl/v2/compra-agil`), filtrado con `compra_agil.include`/`exclude`, paginación hasta `compra_agil.max_pages` (10 por defecto), botón "Copiar código" y enlace a `compra_agil.search_url`.
+2. **Compra Ágil**: API v2 Beta (`api2.mercadopublico.cl/v2/compra-agil`), filtrado con `compra_agil.include`/`exclude`, paginación hasta `compra_agil.max_pages` (10 por defecto), título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
 3. Caché en memoria independiente por fuente: TTL 300 s (no hay refresco forzado).
 4. Pie de página "Fuente: Dirección ChileCompra".
 

@@ -21,7 +21,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mapache.client import Licitacion
-from mapache.compra_agil import CompraAgil
+from mapache.compra_agil import CompraAgil, ficha_url
 
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
 
@@ -172,7 +172,15 @@ def upsert_compras_agiles(conn: Conn, items: list[CompraAgil], now: str) -> None
     _upsert_items(
         conn,
         [
-            ("compra_agil", ca.codigo, ca.nombre, ca.cierre or None, None, now, now)
+            (
+                "compra_agil",
+                ca.codigo,
+                ca.nombre,
+                ca.cierre or None,
+                ficha_url(ca.codigo),
+                now,
+                now,
+            )
             for ca in items
         ],
     )

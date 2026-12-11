@@ -2,7 +2,8 @@
 
 Fuente: https://api2.mercadopublico.cl/v2/compra-agil
 Autenticación: header ``ticket: <MP_TICKET>`` (nunca en URL ni en logs).
-``fecha_cierre`` viene en UTC sin marcador; se convierte a America/Santiago.
+``fecha_cierre`` y ``fecha_publicacion`` vienen en hora de Chile sin marcador
+(verificado contra la ficha pública); ``cierre`` se guarda en UTC.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api2.mercadopublico.cl"
 _ENDPOINT = "/v2/compra-agil"
+FICHA_URL = "https://buscador.mercadopublico.cl/ficha?code="  # pública, sin login
 _PAGE_SIZE = 50
 _TIMEOUT = 15
 _BACKOFF = (2, 6)
@@ -71,8 +73,13 @@ class FetchResult:
     truncated: bool
 
 
+def ficha_url(codigo: str) -> str:
+    """Enlace a la ficha pública de la cotización en el buscador oficial."""
+    return FICHA_URL + codigo
+
+
 def parse_fecha_cierre(raw: str | None) -> str:
-    """Parsea ``fecha_cierre`` (UTC sin marcador) y devuelve ISO UTC string.
+    """Parsea ``fecha_cierre`` (hora de Chile sin marcador) → ISO UTC string.
 
     Si ``raw`` está vacío o es None, devuelve cadena vacía.
     """
@@ -80,10 +87,10 @@ def parse_fecha_cierre(raw: str | None) -> str:
         return ""
     cleaned = raw.strip()
     try:
-        # Formato "YYYY-MM-DD HH:MM" — tratar como UTC
+        # Formato "YYYY-MM-DD HH:MM" en hora de Chile → UTC
         dt = datetime.strptime(cleaned, "%Y-%m-%d %H:%M")
-        dt = dt.replace(tzinfo=TZ_UTC)
-        return dt.isoformat()
+        dt = dt.replace(tzinfo=TZ_SANTIAGO)
+        return dt.astimezone(TZ_UTC).isoformat()
     except ValueError:
         return ""
 

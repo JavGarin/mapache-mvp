@@ -363,6 +363,9 @@ def test_search_ca_filters_closed_and_matched() -> None:
         assert ca["hidden_closed"] >= 1
         codigos = [it["codigo"] for it in ca["items"]]
         assert "9999-CA" not in codigos
+        # Cada cotización enlaza a su ficha pública (sin iniciar sesión)
+        for it in ca["items"]:
+            assert it["url"].endswith("/ficha?code=" + it["codigo"])
 
 
 def test_search_without_ticket_fails() -> None:

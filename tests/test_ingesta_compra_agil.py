@@ -91,6 +91,13 @@ def test_upsert_compras_agiles_inserta_y_actualiza(db: sqlite3.Connection) -> No
     ]
 
 
+def test_upsert_compras_agiles_guarda_url_de_ficha(db: sqlite3.Connection) -> None:
+    upsert_compras_agiles(db, [_ca("1-2-COT26", "2026-12-11 16:49")], now=NOW)
+    assert db.execute("SELECT url FROM items").fetchone() == (
+        "https://buscador.mercadopublico.cl/ficha?code=1-2-COT26",
+    )
+
+
 def test_upsert_compras_agiles_cierre_vacio_es_null(db: sqlite3.Connection) -> None:
     upsert_compras_agiles(db, [_ca("X", "2026-12-11 16:49")], now=NOW)
     assert db.execute("SELECT cierre FROM items").fetchone() == (None,)
