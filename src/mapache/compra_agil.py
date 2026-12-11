@@ -24,10 +24,13 @@ _ENDPOINT = "/v2/compra-agil"
 _PAGE_SIZE = 50
 _TIMEOUT = 15
 _BACKOFF = (2, 6)
-_PAUSA_PAGINAS = 0.3  # segundos entre páginas (uso responsable de la API)
+# La API v2 limita ráfagas (HTTP 429 con 0,3 s entre páginas; sin 429 con 1 s).
+_PAUSA_PAGINAS = 1.0  # segundos entre páginas
+_ESPERA_429 = 60  # segundos antes de reintentar tras HTTP 429
 MSG_CUOTA = (
-    "Límite de solicitudes de la API alcanzado (HTTP 429). La cuota del ticket "
-    "es de 10.000 solicitudes diarias; reintenta más tarde."
+    "Límite de solicitudes de la API alcanzado (HTTP 429) tras reintentar. "
+    "Puede ser el límite por ráfaga o la cuota diaria de 10.000 solicitudes "
+    "del ticket; reintenta más tarde."
 )
 
 TZ_UTC = UTC
@@ -46,6 +49,7 @@ class CompraAgil:
     nombre: str
     estado: str  # e.g. "publicada"
     cierre: str  # ISO UTC string ("YYYY-MM-DDTHH:MM:SSZ"), vacío si ausente
+    publicacion: str = ""  # "YYYY-MM-DD HH:MM" tal cual la API (hora de Chile)
 
 
 @dataclass(frozen=True)
@@ -133,11 +137,18 @@ def parse_compra_agil(payload: Any) -> list[CompraAgil]:
             estado = str(estado_obj.get("codigo", "")).lower()
             fechas = item.get("fechas") or {}
             cierre = parse_fecha_cierre(fechas.get("fecha_cierre"))
+            publicacion = str(fechas.get("fecha_publicacion") or "").strip()
         except (KeyError, TypeError) as exc:
             logger.warning("compra_agil: item[%d] inválido (%s), se omite", i, exc)
             continue
         result.append(
-            CompraAgil(codigo=codigo, nombre=nombre, estado=estado, cierre=cierre)
+            CompraAgil(
+                codigo=codigo,
+                nombre=nombre,
+                estado=estado,
+                cierre=cierre,
+                publicacion=publicacion,
+            )
         )
     return result
 
@@ -182,13 +193,21 @@ def _get_with_retry(
     params: dict[str, Any] | None = None,
     timeout: int | float = _TIMEOUT,
 ) -> requests.Response:
-    """GET con reintentos en 5xx / timeout (backoff fijo)."""
+    """GET con reintentos en 5xx / timeout (backoff fijo) y 429 (espera 60 s)."""
     last_exc: Exception | None = None
     for attempt, delay in enumerate((*_BACKOFF, None), start=1):
         try:
             resp = requests.get(url, headers=headers, params=params, timeout=timeout)
             if resp.status_code == 429:
-                raise CompraAgilError(MSG_CUOTA)
+                if delay is None:
+                    raise CompraAgilError(MSG_CUOTA)
+                logger.warning(
+                    "compra_agil: intento %d → HTTP 429, esperando %d s",
+                    attempt,
+                    _ESPERA_429,
+                )
+                time.sleep(_ESPERA_429)
+                continue
             if resp.status_code < 500:
                 return resp
             logger.warning(
@@ -301,7 +320,7 @@ def fetch_publicadas_desde(
         desde: Marca temporal de corte (ISO 8601 o YYYY-MM-DD HH:MM).
         max_pages: Límite de páginas a solicitar.
         tamano: Cantidad de ítems por página (default 50).
-        sleep_fn: Función inyectable para pausar entre páginas (0.3 s).
+        sleep_fn: Función inyectable para pausar entre páginas (1 s).
         timeout: Segundos antes de considerar timeout reintentable.
 
     Returns:

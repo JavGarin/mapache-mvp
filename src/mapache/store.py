@@ -21,6 +21,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mapache.client import Licitacion
+from mapache.compra_agil import CompraAgil
 
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
 
@@ -125,24 +126,8 @@ def _cierre_utc(fecha_cierre: str) -> str | None:
     return dt.astimezone(UTC).isoformat()
 
 
-def upsert_licitaciones(conn: Conn, lics: list[Licitacion], now: str) -> None:
-    """Guarda el catálogo de licitaciones; actualiza las existentes.
-
-    ``first_seen_at`` se conserva; ``nombre``, ``cierre``, ``url`` y
-    ``last_seen_at`` se actualizan en cada ingesta.
-    """
-    rows = [
-        (
-            "licitacion",
-            lic.codigo_externo,
-            lic.nombre,
-            _cierre_utc(lic.fecha_cierre),
-            lic.url,
-            now,
-            now,
-        )
-        for lic in lics
-    ]
+def _upsert_items(conn: Conn, rows: list[tuple]) -> None:
+    """Upsert en ``items``: conserva ``first_seen_at``, actualiza el resto."""
     if not rows:
         return
     query = _sql(
@@ -157,6 +142,40 @@ def upsert_licitaciones(conn: Conn, lics: list[Licitacion], now: str) -> None:
     with closing(conn.cursor()) as cur:
         cur.executemany(query, rows)
     conn.commit()
+
+
+def upsert_licitaciones(conn: Conn, lics: list[Licitacion], now: str) -> None:
+    """Guarda el catálogo de licitaciones; actualiza las existentes.
+
+    ``first_seen_at`` se conserva; ``nombre``, ``cierre``, ``url`` y
+    ``last_seen_at`` se actualizan en cada ingesta.
+    """
+    _upsert_items(
+        conn,
+        [
+            (
+                "licitacion",
+                lic.codigo_externo,
+                lic.nombre,
+                _cierre_utc(lic.fecha_cierre),
+                lic.url,
+                now,
+                now,
+            )
+            for lic in lics
+        ],
+    )
+
+
+def upsert_compras_agiles(conn: Conn, items: list[CompraAgil], now: str) -> None:
+    """Guarda Compras Ágiles en ``items`` (``cierre`` ya viene en ISO UTC)."""
+    _upsert_items(
+        conn,
+        [
+            ("compra_agil", ca.codigo, ca.nombre, ca.cierre or None, None, now, now)
+            for ca in items
+        ],
+    )
 
 
 def get_watermark(conn: Conn, source: str) -> str | None:

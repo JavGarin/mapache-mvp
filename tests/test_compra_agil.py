@@ -283,7 +283,7 @@ def test_fetch_publicadas_desde_sin_resultados() -> None:
 
 
 def test_fetch_publicadas_desde_pause_injected() -> None:
-    """Verifica que se llame a sleep_fn con 0.3 s entre páginas."""
+    """Verifica que se llame a sleep_fn con 1 s entre páginas."""
     page_1 = {
         "success": "OK",
         "payload": {
@@ -334,7 +334,7 @@ def test_fetch_publicadas_desde_pause_injected() -> None:
         )
 
     assert sleep_mock.call_count == 1
-    assert sleep_mock.call_args.args[0] == 0.3
+    assert sleep_mock.call_args.args[0] == 1.0
     assert len(res.items) == 1
     assert res.truncated is False
 
@@ -450,20 +450,37 @@ def test_fetch_detalle_from_real_fixture() -> None:
     assert detalle.productos[0]["cantidad"] == 2
 
 
-def test_fetch_publicadas_429_explica_cuota_sin_reintentar() -> None:
-    """HTTP 429 en v2: error explícito de límite, una sola solicitud."""
+def test_fetch_publicadas_429_persistente_espera_y_luego_explica_limite() -> None:
+    """HTTP 429 en v2 es un límite de ráfaga: espera 60 s y reintenta (2 veces);
+    si persiste, error explícito de límite."""
     resp = MagicMock()
     resp.status_code = 429
     with (
         patch("requests.get", return_value=resp) as mock_get,
+        patch("time.sleep") as mock_sleep,
         pytest.raises(CompraAgilError, match="(?i)límite"),
     ):
         fetch_publicadas(ticket="t", max_pages=3, sleep_fn=MagicMock())
-    assert mock_get.call_count == 1
+    assert mock_get.call_count == 3
+    assert [c.args[0] for c in mock_sleep.call_args_list] == [60, 60]
+
+
+def test_fetch_publicadas_429_transitorio_se_recupera() -> None:
+    limitado = MagicMock(status_code=429)
+    ok = MagicMock(status_code=200)
+    ok.json.return_value = {
+        "success": "OK",
+        "payload": {"items": [], "paginacion": {"total_paginas": 1}},
+    }
+    with (
+        patch("requests.get", side_effect=[limitado, ok]),
+        patch("time.sleep"),
+    ):
+        assert fetch_publicadas(ticket="t", max_pages=1, sleep_fn=MagicMock()) == []
 
 
 def test_fetch_publicadas_pausa_entre_paginas() -> None:
-    """Pausa 0.3 s entre páginas (uso responsable, monitoreo por IP)."""
+    """Pausa 1 s entre páginas (la API v2 limita ráfagas con HTTP 429)."""
 
     def page(n: int) -> MagicMock:
         resp = MagicMock()
@@ -481,4 +498,4 @@ def test_fetch_publicadas_pausa_entre_paginas() -> None:
     with patch("requests.get", side_effect=[page(1), page(2), page(3)]):
         fetch_publicadas(ticket="t", max_pages=3, sleep_fn=sleep_fn)
 
-    assert sleep_fn.call_args_list == [((0.3,),), ((0.3,),)]
+    assert sleep_fn.call_args_list == [((1.0,),), ((1.0,),)]

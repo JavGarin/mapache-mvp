@@ -31,8 +31,11 @@ cron 12 h (11:00, 23:00 UTC) → `GET licitaciones.json?estado=activas&ticket=$M
 
 ## Presupuesto de Solicitudes y Reintentos
 - Pipeline Telegram: ≤ 2 solicitudes por ejecución. Límite del proveedor: 10.000/día.
-- Compra Ágil: hasta `max_pages` solicitudes (máx. 10) de tamaño 50.
+- Compra Ágil web: hasta `max_pages` solicitudes (máx. 10) de tamaño 50.
+- Ingesta Compra Ágil (bot): incremental desde la marca de agua (~63 páginas cada 12 h;
+  primera carga 48 h, ~130 páginas), tope 200 páginas.
 - Reintentos: 2 con backoff (2 s, 6 s) solo ante 5xx o timeout. 4xx falla de inmediato.
-- HTTP 429: cuota diaria agotada → error explícito, sin reintento (eludir la cuota está prohibido).
-- Compra Ágil: pausa de 0.3 s entre páginas.
+- HTTP 429 v1: error explícito, sin reintento. v2 (límite de ráfaga medido): espera 60 s y
+  reintenta 2 veces; si persiste, error explícito. Nunca se rota ticket ni IP.
+- Compra Ágil: pausa de 1 s entre páginas (con 0,3 s la API responde 429).
 - Seguridad: `MP_TICKET` enviado en query param en v1 y en header `ticket` en v2; jamás impreso ni logueado.

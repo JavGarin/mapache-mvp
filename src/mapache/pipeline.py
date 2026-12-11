@@ -24,14 +24,23 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from mapache.client import Licitacion, fetch_active, parse_licitaciones
+from mapache.compra_agil import TZ_SANTIAGO, FetchResult, fetch_publicadas_desde
 from mapache.config import AppConfig
 from mapache.matcher import matches
 from mapache.notifier import Notifier, build_messages_with_lics
-from mapache.store import Conn, filter_new, mark_sent, upsert_licitaciones
+from mapache.store import (
+    Conn,
+    filter_new,
+    get_watermark,
+    mark_sent,
+    set_watermark,
+    upsert_compras_agiles,
+    upsert_licitaciones,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -172,3 +181,52 @@ def run_pipeline(
         sent=sent_count,
         seeded=0,
     )
+
+
+FUENTE_CA = "compra_agil"
+CA_HORAS_INICIALES = 48  # primera carga: publicadas en las últimas N horas
+CA_MAX_PAGINAS = 200  # 50 por página; ~3.100 publicaciones/día → holgura amplia
+
+
+def sync_compra_agil(
+    conn: Conn,
+    ticket: str,
+    now_fn: Callable[[], str] = _utc_now_iso,
+    fetch_fn: Callable[..., FetchResult] = fetch_publicadas_desde,
+) -> int:
+    """Ingesta incremental de Compra Ágil en ``items`` con marca de agua.
+
+    La marca de agua es la ``fecha_publicacion`` más reciente vista, en hora de
+    Chile y formato ``YYYY-MM-DDTHH:MM:SS`` (el que acepta ``publicado_desde``).
+    El límite es inclusivo: los ítems del mismo minuto se re-leen y el upsert
+    los deja igual (idempotente).
+
+    Returns:
+        Cantidad de Compras Ágiles guardadas.
+    """
+    desde = get_watermark(conn, FUENTE_CA)
+    if not desde:
+        ahora_cl = datetime.fromisoformat(now_fn()).astimezone(TZ_SANTIAGO)
+        inicio = ahora_cl - timedelta(hours=CA_HORAS_INICIALES)
+        desde = inicio.strftime("%Y-%m-%dT%H:%M:00")
+
+    result = fetch_fn(ticket, desde, max_pages=CA_MAX_PAGINAS)
+    if result.truncated:
+        logger.warning(
+            "Compra Ágil: resultado truncado en %d páginas; las más antiguas "
+            "desde %s pueden faltar.",
+            CA_MAX_PAGINAS,
+            desde,
+        )
+    if not result.items:
+        logger.info("Compra Ágil: sin publicaciones nuevas desde %s.", desde)
+        return 0
+
+    now = now_fn()
+    upsert_compras_agiles(conn, result.items, now=now)
+    publicadas = [ca.publicacion for ca in result.items if ca.publicacion]
+    if publicadas:
+        # "YYYY-MM-DD HH:MM" ordena lexicográficamente igual que cronológicamente
+        set_watermark(conn, FUENTE_CA, max(publicadas).replace(" ", "T") + ":00", now)
+    logger.info("Compra Ágil: %d guardadas desde %s.", len(result.items), desde)
+    return len(result.items)

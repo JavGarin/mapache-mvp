@@ -15,10 +15,10 @@
     guarda el catálogo completo, `DATABASE_URL` en CLI y workflow.
   - [x] A2b: migración aplicada, secreto `DATABASE_URL`, seed (4.093 items, 45
     sent) y `actions/cache` retirado; el workflow falla si falta el secreto.
-  - [ ] A2c: ingesta de Compra Ágil en `items` con marca de agua.
+  - [x] A2c: ingesta de Compra Ágil en `items` con marca de agua (`fecha_publicacion`,
+    hora Chile), primera carga 48 h, pausa 1 s y reintento ante 429 de ráfaga.
   - Tabla `notifications` (perfil/canal): recién cuando haya multiusuario.
   - La Web local lee del store y "Buscar" dispara sincronización incremental solo si los datos tienen más de N minutos de antigüedad.
-  - Carga inicial acotada a N horas configurables (por defecto 48 h).
   - AC: tests con DB mockeada, determinismo e idempotencia.
 - [ ] **A3 Verificación por detalle de candidatas**:
   - Consulta a endpoint de detalle para pre-filtradas con tope estricto de solicitudes por sincronización.
