@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +24,11 @@ _ENDPOINT = "/v2/compra-agil"
 _PAGE_SIZE = 50
 _TIMEOUT = 15
 _BACKOFF = (2, 6)
+_PAUSA_PAGINAS = 0.3  # segundos entre páginas (uso responsable de la API)
+MSG_CUOTA = (
+    "Límite de solicitudes de la API alcanzado (HTTP 429). La cuota del ticket "
+    "es de 10.000 solicitudes diarias; reintenta más tarde."
+)
 
 TZ_UTC = UTC
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
@@ -42,6 +48,25 @@ class CompraAgil:
     cierre: str  # ISO UTC string ("YYYY-MM-DDTHH:MM:SSZ"), vacío si ausente
 
 
+@dataclass(frozen=True)
+class CompraAgilDetalle:
+    """Detalle extendido de una cotización de Compra Ágil."""
+
+    codigo: str
+    descripcion: str
+    productos: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class FetchResult:
+    """Resultado de una búsqueda incremental con parada temprana."""
+
+    items: list[CompraAgil]
+    paginas_leidas: int
+    total_resultados: int
+    truncated: bool
+
+
 def parse_fecha_cierre(raw: str | None) -> str:
     """Parsea ``fecha_cierre`` (UTC sin marcador) y devuelve ISO UTC string.
 
@@ -57,6 +82,21 @@ def parse_fecha_cierre(raw: str | None) -> str:
         return dt.isoformat()
     except ValueError:
         return ""
+
+
+def parse_fecha_pub(raw: str | None) -> datetime | None:
+    """Parsea fecha_publicacion o marcas temporales a datetime UTC."""
+    if not raw or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    try:
+        if "T" in cleaned:
+            dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=TZ_UTC)
+        dt = datetime.strptime(cleaned, "%Y-%m-%d %H:%M")
+        return dt.replace(tzinfo=TZ_UTC)
+    except ValueError:
+        return None
 
 
 def parse_compra_agil(payload: Any) -> list[CompraAgil]:
@@ -102,17 +142,53 @@ def parse_compra_agil(payload: Any) -> list[CompraAgil]:
     return result
 
 
+def parse_detalle_compra_agil(data: Any) -> CompraAgilDetalle:
+    """Parsea estrictamente la respuesta del endpoint de detalle.
+
+    Raises:
+        CompraAgilError: ante fallos de formato o ausencia de campos clave.
+    """
+    if not isinstance(data, dict):
+        raise CompraAgilError("Respuesta de detalle no es un dict")
+    if data.get("success") != "OK":
+        raise CompraAgilError(f"success inesperado en detalle: {data.get('success')!r}")
+
+    payload = data.get("payload")
+    if not isinstance(payload, dict):
+        raise CompraAgilError("Campo 'payload' ausente en respuesta de detalle")
+
+    try:
+        codigo = str(payload["codigo"])
+        descripcion = str(payload.get("descripcion") or "").strip()
+        raw_productos = (
+            payload.get("productos_solicitados")
+            or payload.get("productos")
+            or payload.get("items")
+            or []
+        )
+        productos = list(raw_productos) if isinstance(raw_productos, list) else []
+    except KeyError as exc:
+        raise CompraAgilError(f"Campo obligatorio ausente en detalle: {exc}") from exc
+
+    return CompraAgilDetalle(
+        codigo=codigo, descripcion=descripcion, productos=productos
+    )
+
+
 def _get_with_retry(
     url: str,
     *,
     headers: dict[str, str],
-    params: dict[str, Any],
+    params: dict[str, Any] | None = None,
+    timeout: int | float = _TIMEOUT,
 ) -> requests.Response:
     """GET con reintentos en 5xx / timeout (backoff fijo)."""
     last_exc: Exception | None = None
     for attempt, delay in enumerate((*_BACKOFF, None), start=1):
         try:
-            resp = requests.get(url, headers=headers, params=params, timeout=_TIMEOUT)
+            resp = requests.get(url, headers=headers, params=params, timeout=timeout)
+            if resp.status_code == 429:
+                raise CompraAgilError(MSG_CUOTA)
             if resp.status_code < 500:
                 return resp
             logger.warning(
@@ -134,34 +210,46 @@ def _get_with_retry(
     ) from last_exc
 
 
+def fetch_detalle(
+    ticket: str,
+    codigo: str,
+    timeout: int | float = _TIMEOUT,
+) -> CompraAgilDetalle:
+    """Obtiene el detalle de una Compra Ágil por código."""
+    headers = {"ticket": ticket, "Accept": "application/json"}
+    url = f"{BASE_URL}{_ENDPOINT}/{codigo}"
+    resp = _get_with_retry(url, headers=headers, timeout=timeout)
+    if resp.status_code != 200:
+        raise CompraAgilError(f"HTTP {resp.status_code} al consultar detalle {codigo}")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise CompraAgilError(f"JSON inválido en detalle {codigo}") from exc
+
+    return parse_detalle_compra_agil(data)
+
+
 def fetch_publicadas(
     ticket: str,
     max_pages: int = 10,
+    timeout: int | float = _TIMEOUT,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> list[CompraAgil]:
-    """Obtiene todas las cotizaciones publicadas, con paginación (máx. ``max_pages``).
-
-    Args:
-        ticket: MP_TICKET enviado en el header. Nunca se loguea.
-        max_pages: tope de páginas por búsqueda.
-
-    Returns:
-        Lista de CompraAgil con estado "publicada".
-
-    Raises:
-        CompraAgilError: si la API devuelve error estructural o de red.
-    """
+    """Obtiene todas las cotizaciones publicadas, con paginación y pausa."""
     headers = {"ticket": ticket, "Accept": "application/json"}
     url = BASE_URL + _ENDPOINT
     all_items: list[CompraAgil] = []
     request_count = 0
 
     for page in range(1, max_pages + 1):
+        if page > 1:
+            sleep_fn(_PAUSA_PAGINAS)
         params: dict[str, Any] = {
             "estado": "publicada",
             "tamano_pagina": _PAGE_SIZE,
             "numero_pagina": page,
         }
-        resp = _get_with_retry(url, headers=headers, params=params)
+        resp = _get_with_retry(url, headers=headers, params=params, timeout=timeout)
         request_count += 1
 
         if resp.status_code != 200:
@@ -193,3 +281,109 @@ def fetch_publicadas(
         len(all_items),
     )
     return all_items
+
+
+def fetch_publicadas_desde(
+    ticket: str,
+    desde: str,
+    max_pages: int = 10,
+    tamano: int = _PAGE_SIZE,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    timeout: int | float = _TIMEOUT,
+) -> FetchResult:
+    """Sincroniza cotizaciones incrementalmente desde una fecha con parada temprana.
+
+    Pide resultados ordenados por publicación descendente y se detiene en
+    cuanto encuentra un ítem con fecha_publicacion anterior a ``desde``.
+
+    Args:
+        ticket: MP_TICKET para el header. Nunca se loguea.
+        desde: Marca temporal de corte (ISO 8601 o YYYY-MM-DD HH:MM).
+        max_pages: Límite de páginas a solicitar.
+        tamano: Cantidad de ítems por página (default 50).
+        sleep_fn: Función inyectable para pausar entre páginas (0.3 s).
+        timeout: Segundos antes de considerar timeout reintentable.
+
+    Returns:
+        FetchResult con items válidos (>= desde), páginas leídas, total y
+        flag truncated (True si se llegó al tope de páginas sin alcanzar desde).
+    """
+    headers = {"ticket": ticket, "Accept": "application/json"}
+    url = BASE_URL + _ENDPOINT
+    desde_dt = parse_fecha_pub(desde)
+
+    all_items: list[CompraAgil] = []
+    total_resultados = 0
+    total_paginas = 1
+    paginas_leidas = 0
+    early_stop = False
+
+    for page in range(1, max_pages + 1):
+        if page > 1:
+            sleep_fn(_PAUSA_PAGINAS)
+
+        params: dict[str, Any] = {
+            "estado": "publicada",
+            "ordenar_por": "FechaPublicacion",
+            "publicado_desde": desde,
+            "tamano_pagina": tamano,
+            "numero_pagina": page,
+        }
+        resp = _get_with_retry(url, headers=headers, params=params, timeout=timeout)
+        paginas_leidas += 1
+
+        if resp.status_code != 200:
+            raise CompraAgilError(f"HTTP {resp.status_code} en página {page}")
+
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise CompraAgilError(f"JSON inválido en página {page}") from exc
+
+        body = data.get("payload") or {}
+        paginacion = body.get("paginacion") or {}
+        total_paginas = int(paginacion.get("total_paginas", 1))
+        total_resultados = int(paginacion.get("total_resultados", 0))
+
+        raw_items = body.get("items") or []
+        if not raw_items:
+            break
+
+        # Procesar con parada temprana
+        page_compra_agil = parse_compra_agil(data)
+        for ca_item, raw_item in zip(page_compra_agil, raw_items, strict=False):
+            fechas = raw_item.get("fechas") or {}
+            fpub_dt = parse_fecha_pub(fechas.get("fecha_publicacion"))
+
+            if desde_dt is not None and fpub_dt is not None and fpub_dt < desde_dt:
+                early_stop = True
+                break
+
+            all_items.append(ca_item)
+
+        if early_stop or page >= total_paginas:
+            break
+
+    truncated = (
+        not early_stop
+        and total_paginas > max_pages
+        and paginas_leidas >= max_pages
+        and (len(all_items) > 0 or total_resultados > 0)
+    )
+
+    logger.info(
+        "compra_agil: sync desde %s finalizado — %d páginas, %d items, "
+        "total=%d, truncated=%s",
+        desde,
+        paginas_leidas,
+        len(all_items),
+        total_resultados,
+        truncated,
+    )
+
+    return FetchResult(
+        items=all_items,
+        paginas_leidas=paginas_leidas,
+        total_resultados=total_resultados,
+        truncated=truncated,
+    )

@@ -24,6 +24,12 @@ BASE_DETAIL_URL = (
 
 DEFAULT_TIMEOUT = 15  # segundos
 BACKOFF_DELAYS = (2, 6)  # backoff en segundos para 5xx y timeouts
+# La cuota del ticket es diaria (10.000 solicitudes): reintentar no sirve y
+# los términos de uso prohíben eludirla.
+MSG_CUOTA = (
+    "Límite de solicitudes de la API alcanzado (HTTP 429). La cuota del ticket "
+    "es de 10.000 solicitudes diarias; reintenta más tarde."
+)
 
 
 class ClientError(Exception):
@@ -121,7 +127,9 @@ def fetch_active(
     """Consulta la API de Mercado Público por licitaciones activas.
 
     Aplica timeout de 15 s y un máximo de 2 reintentos con backoff (2 s, 6 s)
-    solo ante errores 5xx o timeout. Los errores 4xx fallan inmediatamente.
+    solo ante errores 5xx o timeout. Los errores 4xx fallan inmediatamente
+    (429 con mensaje de cuota). Las excepciones de ``requests`` no se encadenan
+    porque su texto incluye la URL con el ticket.
 
     Args:
         ticket: Ticket de autenticación (nunca se escribe en logs).
@@ -148,14 +156,20 @@ def fetch_active(
             resp = http.get(API_URL, params=params, timeout=DEFAULT_TIMEOUT)
 
             # 4xx: fallo directo sin reintentar
+            if resp.status_code == 429:
+                logger.error("Mercado Público respondió 429 (cuota agotada).")
+                raise ClientError(MSG_CUOTA)
             if 400 <= resp.status_code < 500:
+                cuerpo = resp.text[:100]
+                if ticket:
+                    cuerpo = cuerpo.replace(ticket, "<redacted>")
                 logger.error(
                     "Error de cliente HTTP %d recibido de Mercado Público.",
                     resp.status_code,
                 )
                 raise ClientError(
                     f"Error HTTP {resp.status_code} al consultar Mercado Público: "
-                    f"{resp.text[:100]}"
+                    f"{cuerpo}"
                 )
 
             # 5xx: verificar status
@@ -183,9 +197,9 @@ def fetch_active(
                 continue
             raise ClientError(
                 f"Error HTTP {status} tras {intento} intento(s) en Mercado Público."
-            ) from exc
+            ) from None
 
-        except (requests.Timeout, requests.ConnectionError) as exc:
+        except (requests.Timeout, requests.ConnectionError):
             if intento < max_intentos:
                 delay = BACKOFF_DELAYS[intento - 1]
                 logger.warning(
@@ -197,6 +211,6 @@ def fetch_active(
             raise ClientError(
                 f"Error de conexión/timeout tras {intento} intento(s) "
                 "en Mercado Público."
-            ) from exc
+            ) from None
 
     raise ClientError("Reintentos agotados sin éxito al consultar Mercado Público.")

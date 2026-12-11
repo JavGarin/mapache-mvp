@@ -18,12 +18,19 @@
   * Diseño decidido para T9: cada Compra Ágil se muestra con su código, un botón "Copiar código" y un enlace general al buscador de Compra Ágil, configurable en `config.yaml` como `compra_agil.search_url` (vacío por defecto). Si `search_url` está vacío, la UI muestra solo el código y el botón. Nota en pantalla: "El detalle requiere iniciar sesión en Mercado Público".
 
 ## 3. Parámetros de Consulta (Query Params en Listado)
-* `tamano_pagina`: Entero (ej. 15, 50).
+
+Parámetros confirmados en sondeo real (Tarea A0):
+* `tamano_pagina`: Entero. **50 confirmado como óptimo y seguro** (100 retorna HTTP 429).
 * `numero_pagina`: Entero (1, 2, ...).
-* `estado`: Filtro por estado (ej. `publicada`).
-* `region`: Entero código de región (ej. `13`).
-* `q`: Búsqueda de texto/palabras clave en título/descripción (mutuamente excluyente con `id`).
-* `publicado_desde` / `publicado_hasta`: Filtro temporal ISO 8601.
+* `estado`: Filtro por estado textual. **Confirmado**: `publicada`, `cerrada`, `desierta`, `cancelada`, `proveedor_seleccionado`.
+* `ordenar_por`: Criterio de ordenamiento. **Confirmado**: `FechaPublicacion` (entrega las cotizaciones más recientes al inicio).
+* `q`: Búsqueda de texto/palabra clave. **Descartado como filtro principal** por latencia: produce `ReadTimeout` (>15 s) en servidores de Mercado Público.
+* `publicado_desde` / `publicado_hasta`: Filtro temporal ISO 8601 (ej. `2026-11-04T14:00:00Z`).
+  * *Zona horaria del parámetro*: **Confirmado en UTC**. Al solicitar ventana `14:00:00Z` a `16:00:00Z`, la API devolvió ítems con `fecha_publicacion` hasta `15:59`. Tanto el parámetro de entrada con `Z` como el campo devuelto `fecha_publicacion` operan en la misma escala temporal (**UTC sin marcador** en la respuesta).
+  * *Tasa medida*: 854 cotizaciones en 2 horas hábiles (~427 por hora). En 1 día completo: ~4.340 cotizaciones.
+* `cierre_desde` / `cierre_hasta`: Por probar (no confirmado).
+* `region`: Por probar (código entero).
+* **Tope de resultados**: `total_resultados: 10000` es el límite de indexación del backend cuando no hay filtros de fecha. Con rango diario se reduce por debajo de este umbral (~4.300/día).
 
 ## 4. Estructura Real de la Respuesta (`success: "OK"`)
 Respuesta envoltorio:
@@ -76,18 +83,16 @@ Campos reales confirmados:
 * `links` (object):
   * `detalle` (string): ej. `"/v2/compra-agil/2074-55-COT26"`
 
-## 5. Zona Horaria de `fecha_cierre` (T9d)
+## 5. Zona Horaria de `fecha_cierre` (T9d / Verificación)
 
-**Deducción**: En el fixture, registro `2074-55-COT26`:
-- `fechas.fecha_cierre`: `"2026-11-03 11:00"` (sin TZ)
-- `fechas.fecha_cierre_primer_llamado`: `"2026-11-03T11:00:00Z"` (UTC explícito)
-
-Los valores son idénticos en hora y fecha → `fecha_cierre` está almacenado en **UTC** sin marcador. Verificado en 3 registros adicionales del fixture (coincidencia exacta en todos).
+**Deducción y Verificación**:
+- En el fixture, registro `2074-55-COT26`:
+  - `fechas.fecha_cierre`: `"2026-11-03 11:00"` (sin TZ)
+  - `fechas.fecha_cierre_primer_llamado`: `"2026-11-03T11:00:00Z"` (UTC explícito)
+- **Verificado por el usuario**: Cotejado directamente contra una ficha real en el portal web de Mercado Público. La hora visible en el portal coincide exactamente con la conversión a hora de Chile (`America/Santiago`), ratificando que `fecha_cierre` se almacena como **UTC sin marcador**.
 
 **Conversión**: parsear como `datetime` con `tzinfo=UTC`, luego `.astimezone(ZoneInfo("America/Santiago"))` para display.
-Chile en horario de verano (octubre): UTC-3, en horario de invierno: UTC-4. La biblioteca `zoneinfo` gestiona esto automáticamente.
-
-**Nota de incertidumbre**: Si la API cambia la semántica en el futuro, podría haber un desfase. Siempre comparar con `fecha_cierre_primer_llamado` al depurar.
+Chile en horario de verano (octubre/noviembre): UTC-3, en horario de invierno: UTC-4. La biblioteca `zoneinfo` gestiona esto automáticamente. La conversión actual en `web.py` y `compra_agil.py` es correcta y definitiva.
 
 ## 6. Diferencias clave con Licitaciones v1
 1. **Ruta y Wrapper**: Los ítems están en `payload.items` (en v1 estaban en `Listado`).

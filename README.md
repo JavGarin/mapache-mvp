@@ -24,6 +24,11 @@ Esto almacena las licitaciones activas coincidentes en `state.db` sin enviar men
 
 ## Ejecución Programada y Logs
 
-- El workflow corre automáticamente cada 3 horas (`0 */3 * * *`).
+- El workflow corre automáticamente cada 12 horas, 11:00 y 23:00 UTC (`0 11,23 * * *`).
 - La persistencia de `state.db` se gestiona automáticamente mediante `actions/cache`.
 - Para inspeccionar el resultado, ir a la pestaña **Actions**, abrir la ejecución deseada y desplegar el paso **Ejecutar bot**. En los logs se detallan licitaciones obtenidas, coincidencias y total de mensajes enviados.
+
+## Fuente de datos
+
+Datos obtenidos de la API de Mercado Público. Fuente: Dirección ChileCompra.
+Uso sujeto a los [términos de la API](https://www.chilecompra.gob.cl/api/).

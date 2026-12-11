@@ -11,13 +11,20 @@ import pytest
 import requests
 
 from mapache.compra_agil import (
+    CompraAgilDetalle,
     CompraAgilError,
+    FetchResult,
+    fetch_detalle,
     fetch_publicadas,
+    fetch_publicadas_desde,
     parse_compra_agil,
     parse_fecha_cierre,
 )
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "compra_agil_sample.json"
+FIXTURE_DETALLE_PATH = (
+    Path(__file__).parent / "fixtures" / "compra_agil_detalle_sample.json"
+)
 
 
 def test_parse_compra_agil_from_fixture() -> None:
@@ -101,7 +108,9 @@ def test_fetch_publicadas_pagination_and_headers() -> None:
 
     with patch("requests.get", side_effect=[mock_resp_1, mock_resp_2]) as mock_get:
         # max_pages=2 para limitar a 2 páginas aunque total_paginas=3
-        items = fetch_publicadas(ticket="secreto-123", max_pages=2)
+        items = fetch_publicadas(
+            ticket="secreto-123", max_pages=2, sleep_fn=MagicMock()
+        )
         assert len(items) == 2
         assert mock_get.call_count == 2
 
@@ -146,3 +155,330 @@ def test_fetch_publicadas_never_logs_ticket(caplog: pytest.LogCaptureFixture) ->
 
     for record in caplog.records:
         assert fake_ticket not in record.message
+
+
+def test_fetch_publicadas_desde_early_stop() -> None:
+    """Se detiene al ver items con fecha_publicacion anterior a 'desde'."""
+    page_data = {
+        "success": "OK",
+        "payload": {
+            "items": [
+                {
+                    "codigo": "COT-NUEVA-1",
+                    "nombre": "Cotización reciente 1",
+                    "estado": {"codigo": "publicada"},
+                    "fechas": {
+                        "fecha_publicacion": "2026-11-04 12:00",
+                        "fecha_cierre": "2026-11-06 12:00",
+                    },
+                },
+                {
+                    "codigo": "COT-NUEVA-2",
+                    "nombre": "Cotización reciente 2",
+                    "estado": {"codigo": "publicada"},
+                    "fechas": {
+                        "fecha_publicacion": "2026-11-04 11:30",
+                        "fecha_cierre": "2026-11-06 12:00",
+                    },
+                },
+                {
+                    "codigo": "COT-VIEJA",
+                    "nombre": "Cotización anterior al corte",
+                    "estado": {"codigo": "publicada"},
+                    "fechas": {
+                        "fecha_publicacion": "2026-11-04 10:00",
+                        "fecha_cierre": "2026-11-06 12:00",
+                    },
+                },
+            ],
+            "paginacion": {
+                "total_paginas": 5,
+                "numero_pagina": 1,
+                "total_resultados": 5,
+            },
+        },
+    }
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = page_data
+
+    with patch("requests.get", return_value=mock_resp) as mock_get:
+        res = fetch_publicadas_desde(
+            ticket="tk",
+            desde="2026-11-04T11:00:00Z",
+            max_pages=3,
+        )
+
+    assert isinstance(res, FetchResult)
+    assert len(res.items) == 2
+    assert [it.codigo for it in res.items] == ["COT-NUEVA-1", "COT-NUEVA-2"]
+    assert res.paginas_leidas == 1
+    assert res.truncated is False
+    assert mock_get.call_count == 1
+
+
+def test_fetch_publicadas_desde_truncated() -> None:
+    """Marca truncated=True si llega a max_pages sin alcanzar 'desde'."""
+    page_1 = {
+        "success": "OK",
+        "payload": {
+            "items": [
+                {
+                    "codigo": "COT-1",
+                    "nombre": "Item 1",
+                    "estado": {"codigo": "publicada"},
+                    "fechas": {
+                        "fecha_publicacion": "2026-11-04 15:00",
+                        "fecha_cierre": "2026-11-06 12:00",
+                    },
+                }
+            ],
+            "paginacion": {
+                "total_paginas": 5,
+                "numero_pagina": 1,
+                "total_resultados": 5,
+            },
+        },
+    }
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = page_1
+
+    with patch("requests.get", return_value=mock_resp):
+        res = fetch_publicadas_desde(
+            ticket="tk",
+            desde="2026-11-04T10:00:00Z",
+            max_pages=1,
+        )
+
+    assert len(res.items) == 1
+    assert res.paginas_leidas == 1
+    assert res.truncated is True
+
+
+def test_fetch_publicadas_desde_sin_resultados() -> None:
+    """Maneja respuesta vacía devolviendo lista vacía y truncated=False."""
+    page_data = {
+        "success": "OK",
+        "payload": {
+            "items": [],
+            "paginacion": {
+                "total_paginas": 0,
+                "numero_pagina": 1,
+                "total_resultados": 0,
+            },
+        },
+    }
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = page_data
+
+    with patch("requests.get", return_value=mock_resp):
+        res = fetch_publicadas_desde(
+            ticket="tk",
+            desde="2026-11-04T10:00:00Z",
+            max_pages=5,
+        )
+
+    assert len(res.items) == 0
+    assert res.truncated is False
+    assert res.paginas_leidas == 1
+
+
+def test_fetch_publicadas_desde_pause_injected() -> None:
+    """Verifica que se llame a sleep_fn con 0.3 s entre páginas."""
+    page_1 = {
+        "success": "OK",
+        "payload": {
+            "items": [
+                {
+                    "codigo": "COT-1",
+                    "nombre": "Item 1",
+                    "estado": {"codigo": "publicada"},
+                    "fechas": {
+                        "fecha_publicacion": "2026-11-04 15:00",
+                        "fecha_cierre": "2026-11-06 12:00",
+                    },
+                }
+            ],
+            "paginacion": {"total_paginas": 2, "numero_pagina": 1},
+        },
+    }
+    page_2 = {
+        "success": "OK",
+        "payload": {
+            "items": [
+                {
+                    "codigo": "COT-2",
+                    "nombre": "Item 2",
+                    "estado": {"codigo": "publicada"},
+                    "fechas": {
+                        "fecha_publicacion": "2026-11-04 09:00",
+                        "fecha_cierre": "2026-11-06 12:00",
+                    },
+                }
+            ],
+            "paginacion": {"total_paginas": 2, "numero_pagina": 2},
+        },
+    }
+
+    resp_1 = MagicMock(status_code=200)
+    resp_1.json.return_value = page_1
+    resp_2 = MagicMock(status_code=200)
+    resp_2.json.return_value = page_2
+
+    sleep_mock = MagicMock()
+    with patch("requests.get", side_effect=[resp_1, resp_2]):
+        res = fetch_publicadas_desde(
+            ticket="tk",
+            desde="2026-11-04T10:00:00Z",
+            max_pages=2,
+            sleep_fn=sleep_mock,
+        )
+
+    assert sleep_mock.call_count == 1
+    assert sleep_mock.call_args.args[0] == 0.3
+    assert len(res.items) == 1
+    assert res.truncated is False
+
+
+def test_fetch_publicadas_desde_retries_timeout() -> None:
+    """Verifica reintentos en Timeout para fetch_publicadas_desde."""
+    mock_ok = MagicMock(status_code=200)
+    mock_ok.json.return_value = {
+        "success": "OK",
+        "payload": {
+            "items": [],
+            "paginacion": {"total_paginas": 1, "numero_pagina": 1},
+        },
+    }
+
+    with (
+        patch(
+            "requests.get",
+            side_effect=[requests.exceptions.Timeout(), mock_ok],
+        ),
+        patch("time.sleep"),
+    ):
+        res = fetch_publicadas_desde(
+            ticket="tk",
+            desde="2026-11-04T10:00:00Z",
+            max_pages=1,
+        )
+
+    assert len(res.items) == 0
+
+
+def test_fetch_publicadas_desde_never_logs_ticket(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Verifica que el ticket no aparezca en logs durante sincronización."""
+    fake_ticket = "CONFIDENTIAL_TICKET_12345"
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {
+        "success": "OK",
+        "payload": {
+            "items": [],
+            "paginacion": {"total_paginas": 1, "numero_pagina": 1},
+        },
+    }
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch("requests.get", return_value=mock_resp),
+    ):
+        fetch_publicadas_desde(
+            ticket=fake_ticket,
+            desde="2026-11-04T10:00:00Z",
+            max_pages=1,
+        )
+
+    for record in caplog.records:
+        assert fake_ticket not in record.message
+
+
+def test_fetch_detalle_synthetic() -> None:
+    """Valida fetch_detalle y parser estricto de CompraAgilDetalle."""
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {
+        "success": "OK",
+        "payload": {
+            "codigo": "2074-55-COT26",
+            "descripcion": "Pendones institucionales para campaña",
+            "productos_solicitados": [
+                {"id": 1, "nombre": "Pendón Roller 80x200", "cantidad": 4}
+            ],
+        },
+    }
+
+    with patch("requests.get", return_value=mock_resp) as mock_get:
+        detalle = fetch_detalle(ticket="secret-tk", codigo="2074-55-COT26")
+
+    assert isinstance(detalle, CompraAgilDetalle)
+    assert detalle.codigo == "2074-55-COT26"
+    assert "Pendones" in detalle.descripcion
+    assert len(detalle.productos) == 1
+    assert detalle.productos[0]["nombre"] == "Pendón Roller 80x200"
+
+    headers = mock_get.call_args.kwargs["headers"]
+    assert headers["ticket"] == "secret-tk"
+    assert "2074-55-COT26" in mock_get.call_args.args[0]
+
+
+def test_fetch_detalle_invalid_schema() -> None:
+    """Lanza CompraAgilError si la API de detalle responde con error o esquema."""
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = {"success": "ERROR", "payload": None}
+
+    with patch("requests.get", return_value=mock_resp):
+        with pytest.raises(CompraAgilError, match="success inesperado"):
+            fetch_detalle(ticket="secret-tk", codigo="2074-55-COT26")
+
+
+def test_fetch_detalle_from_real_fixture() -> None:
+    """Valida parseo de detalle contra el fixture real de detalle."""
+    with FIXTURE_DETALLE_PATH.open(encoding="utf-8") as fh:
+        raw_data = json.load(fh)
+
+    mock_resp = MagicMock(status_code=200)
+    mock_resp.json.return_value = raw_data
+
+    with patch("requests.get", return_value=mock_resp):
+        detalle = fetch_detalle(ticket="secret-tk", codigo="2074-55-COT26")
+
+    assert detalle.codigo == "2074-55-COT26"
+    assert "pendones institucionales" in detalle.descripcion.lower()
+    assert len(detalle.productos) == 1
+    assert detalle.productos[0]["nombre"] == "Publicidad en carteles"
+    assert detalle.productos[0]["cantidad"] == 2
+
+
+def test_fetch_publicadas_429_explica_cuota_sin_reintentar() -> None:
+    """HTTP 429 en v2: error explícito de límite, una sola solicitud."""
+    resp = MagicMock()
+    resp.status_code = 429
+    with (
+        patch("requests.get", return_value=resp) as mock_get,
+        pytest.raises(CompraAgilError, match="(?i)límite"),
+    ):
+        fetch_publicadas(ticket="t", max_pages=3, sleep_fn=MagicMock())
+    assert mock_get.call_count == 1
+
+
+def test_fetch_publicadas_pausa_entre_paginas() -> None:
+    """Pausa 0.3 s entre páginas (uso responsable, monitoreo por IP)."""
+
+    def page(n: int) -> MagicMock:
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "success": "OK",
+            "payload": {
+                "items": [],
+                "paginacion": {"total_paginas": 3, "numero_pagina": n},
+            },
+        }
+        return resp
+
+    sleep_fn = MagicMock()
+    with patch("requests.get", side_effect=[page(1), page(2), page(3)]):
+        fetch_publicadas(ticket="t", max_pages=3, sleep_fn=sleep_fn)
+
+    assert sleep_fn.call_args_list == [((0.3,),), ((0.3,),)]

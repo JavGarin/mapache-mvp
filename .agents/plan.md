@@ -1,22 +1,38 @@
-# Plan — tareas en orden (marcar [x] al terminar)
+# Plan — Tareas y Estado (marcar [x] al terminar)
 
-- [x] **T0 Scaffold**: `pyproject.toml` (ruff, pytest), `src/mapache`, `tests/`, `.gitignore` (`.env`, `state.db`), `.env.example`, `config.yaml` desde `.agents/harness/config.example.yaml`. AC: verify.sh verde con 1 test trivial.
-- [x] **T1 Config**: carga YAML + env (`MP_TICKET`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`); error claro si falta alguno (excepto en `--dry-run --fixture`). AC: tests de config válida/ausente.
-- [x] **T2 Client**: `fetch_active(ticket)` con timeout 15 s y reintentos según spec; parsea `Listado`. **Antes de escribir parsers, pedir al humano un JSON real (sin ticket) y guardarlo en `tests/fixtures/`**; ajustar nombres de campos al real. AC: tests con `requests` mockeado.
-- [x] **T3 Matcher**: normalización (minúsculas, sin tildes, sin puntuación) + include/exclude, coincidencia por palabra/frase completa. AC: tests con ≥10 casos, incluidos falsos positivos típicos ("web" dentro de "webinar", "software" en "licencias de software").
-- [x] **T3.1 Cobertura Matcher + Plurales + Exploración**: plurales (s/es opcional por palabra en include/exclude), ampliación de keywords en config.yaml, herramienta `scripts/explore_terms.py` y medición sobre volcado real (62 coincidencias). AC: verify.sh en verde con 83 tests.
-- [x] **T3.2 Config v2 + UTF-8 consola**: sincronización de `config.yaml` y `.agents/harness/config.example.yaml` (29 includes, 29 excludes), `sys.stdout.reconfigure(encoding="utf-8")` en scripts, medición de coincidencias (47 coincidencias). AC: verify.sh en verde con 83 tests.
-- [x] **T4 Store**: SQLite `sent(code TEXT PRIMARY KEY, sent_at TEXT)`; `is_new`, `mark_sent`. AC: tests con DB en `tmp_path`.
-- [x] **T5 Notifier**: interfaz `Notifier.send(text)`; `TelegramNotifier` (POST `sendMessage`, `disable_web_page_preview=false`); `ConsoleNotifier` para dry-run. AC: tests con mock.
-- [x] **T6 Pipeline + CLI**: orquesta spec completa, flags `--dry-run`, `--fixture`, `--seed` (marca como enviadas todas las coincidencias actuales sin notificar; se ejecuta una vez antes de activar el cron). AC: criterios globales 1 y 2; `--seed` + fixture no envía nada y marca IDs.
-- [x] **T7 GitHub Actions**: `run.yml` con cron `0 */3 * * *`, `workflow_dispatch`, secrets, cache de `state.db` (`key: state-${{ github.run_id }}`, `restore-keys: state-`). AC: YAML válido; documentar secretos en README.
-- [x] **T7.5 Pipeline v2 + Workflow v2**: cron `0 11,23 * * *`; `max_per_run=0` = sin límite; notifier parte en mensajes ≤ 3.800 chars con encabezado; si falla un mensaje, licitaciones no enviadas no se marcan; tests de partición, orden, falla parcial y `max_per_run=0`. AC: verify.sh en verde, spec.md actualizada.
-- [x] **T8 Validación en vivo (humano)**: 48 h en producción; medir precisión (relevantes/enviadas) y ajustar keywords.
-- [x] **T9 Fuente Compra Ágil (solo app local)**:
-  - [x] **T9a Doc y exploración API**: investigar endpoints, filtros y cuotas de Compra Ágil v2; documentar en `.agents/compra_agil.md`. Muestra real guardada en fixture.
-  - [x] **T9b Decisión URL pública de ficha**: comprobado por usuario que ficha exige inicio de sesión; no hay enlace público estable. Decisión: mostrar código, botón "Copiar código", enlace general configurable `compra_agil.search_url` y aviso de sesión en pantalla.
-  - [x] **T9c Cliente Compra Ágil**: `src/mapache/compra_agil.py` con `CompraAgil`, parser validando esquema estricto de `compra_agil_sample.json`, `fetch_publicadas(ticket)` (15s timeout, reintentos 5xx/timeout, ticket en header, paginación máx 10).
-  - [x] **T9d Zona horaria**: deducción y conversión a `America/Santiago` documentada en `compra_agil.md`.
-  - [x] **T9e Config**: sección `compra_agil` (include/exclude, `search_url`) en `config.yaml` y `.agents/harness/config.example.yaml`.
-  - [x] **T9f Integración Web UI**: `POST /api/search` retorna `{licitaciones: {...}, compra_agil: {...}}` con pestañas/secciones separadas, manejo de fallas independientes, caché independiente por fuente y aviso de sesión requerida.
-- [x] **T10 App local Mapache (Web UI)**: FastAPI en `127.0.0.1:8000` (`python -m mapache.web`), single-page HTML minimalista sin frameworks JS, logo `assets/mapache.png` (avatar 48px pixelado + favicon), endpoint `POST /api/search` con matcher y caché 5 min / 60 s refresco forzado. AC: tests con mock/fixtures, verify.sh en verde.
+## Completado (detalle en `git log`)
+- MVP T0–T10: config, cliente v1, matcher, store, notifier, pipeline/CLI, GitHub Actions,
+  validación en vivo, cliente Compra Ágil v2 y Web UI local.
+- A0 sondeo API Compra Ágil (`scripts/probe_compra_agil.py`).
+- A1 cliente incremental (`fetch_publicadas_desde`, `fetch_detalle`).
+
+## Pendiente
+
+### Bloque A — Ingesta y cobertura
+- [ ] **A2 Módulo sync y Store**:
+  - Tablas SQLite: `items`, `sync_state` con marca de agua por fuente y `notifications` con perfil y canal.
+  - La Web local lee del store y "Buscar" dispara sincronización incremental solo si los datos tienen más de N minutos de antigüedad.
+  - Carga inicial acotada a N horas configurables (por defecto 48 h).
+  - AC: tests con DB mockeada, determinismo e idempotencia.
+- [ ] **A3 Verificación por detalle de candidatas**:
+  - Consulta a endpoint de detalle para pre-filtradas con tope estricto de solicitudes por sincronización.
+  - AC: tests con clientes mockeados y fixtures reales.
+
+### Bloque B — Telegram de Compra Ágil
+- [ ] **B Telegram de Compra Ágil**:
+  - Ejecución sobre el mismo colector con marca de agua.
+  - Margen de 1 h, tope de 24 h, aviso si truncated.
+  - Estado y clave de caché separados por fuente.
+  - AC: tests de pipeline y workflow aislados.
+
+### Bloque C — Mantenimiento y Cierre Técnico
+- [ ] **C Cierre técnico**:
+  - Actualización de actions a Node 24 (checkout, setup-python, cache).
+  - Paso `if: failure()` con notificación a Telegram y enlace a la ejecución fallida.
+  - README final y prueba de humo integral con fixtures.
+  - AC: tests de workflow y verify.sh en verde.
+
+### Backlog
+- Monto, organismo comprador, región en Web UI.
+- Consultas `q` en API v2.
+- Detalle masivo de cotizaciones.

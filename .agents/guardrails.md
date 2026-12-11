@@ -1,20 +1,27 @@
 # Guardrails — no negociables
 
-## Seguridad
-- Nunca escribir tickets/tokens en código, tests, logs ni commits. Solo env/GitHub Secrets.
-- El ticket de ejemplo que aparece en la documentación pública NO se usa.
-- Loguear sin datos personales; nunca imprimir la URL completa con `ticket=`.
+## Secretos
+- `MP_TICKET` y `TELEGRAM_TOKEN` solo en `.env` / GitHub Secrets. Nunca en código, tests,
+  logs, mensajes de error ni commits.
+- v1 lleva el ticket en la URL: no mostrar URLs ni encadenar excepciones de `requests`
+  (`from None`). v2 lo lleva solo en el header `ticket`.
+- No usar el ticket de ejemplo de la documentación pública.
 
-## Uso responsable de la API (términos de ChileCompra)
-- Solo la API oficial `api.mercadopublico.cl`. **Prohibido scraping** de mercadopublico.cl.
-- Máx. 2 solicitudes por ejecución; sin bucles de polling; sin reintentos agresivos.
-- No intentar eludir límites ni rotar IP/tickets. 1 ticket = 1 persona.
-- Si se publican datos sin modificar, citar "Fuente: Dirección ChileCompra".
-
-## Código
-- Python 3.12, tipado, funciones pequeñas, sin dependencias nuevas sin anotarlo en progress.md.
-- Tests deterministas: sin red, sin reloj real (inyectar `now`), sin orden implícito.
-- No refactorizar fuera de la tarea actual. No tocar `.agents/` salvo plan.md y progress.md.
+## Términos de uso de la API
+Fuente: https://www.chilecompra.gob.cl/api/ (revisado 2026-12-11).
+- Solo APIs oficiales: `api.mercadopublico.cl` (v1) y `api2.mercadopublico.cl` (v2).
+  Sin scraping de páginas HTML (política del proyecto).
+- Cuota: 10.000 solicitudes/día por ticket, no modificable; prohibido eludirla. Monitoreo
+  por IP; el uso abusivo puede suspender o bloquear el ticket.
+- Presupuesto por ejecución: v1 = 1 solicitud (+ reintentos); v2 ≤ `max_pages` (≤ 10)
+  con 0.3 s entre páginas.
+- Reintentar solo 5xx/timeout con backoff. 429 no se reintenta. Sin polling continuo.
+- 1 ticket = 1 persona. No rotar tickets ni IPs.
+- Descargas masivas: preferir 22:00–07:00 (hora Chile).
+- Toda salida al usuario cita "Fuente: Dirección ChileCompra" (`notifier.ATRIBUCION`,
+  pie de la web).
+- Uso comercial no regulado explícitamente; la API puede cambiar o terminar sin aviso.
 
 ## Cuándo detenerse y preguntar
-Campo de API distinto al esperado · URL de ficha no verificada · cambio de stack · algo que requiera credenciales reales.
+Campo de API distinto al esperado · URL de ficha no verificada · cambio de stack o
+dependencia nueva · algo que requiera credenciales reales.

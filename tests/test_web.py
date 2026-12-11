@@ -408,3 +408,14 @@ def test_search_api_error_returns_502() -> None:
         resp = client.post("/api/search")
         assert resp.status_code == 502
         assert "Error al consultar Mercado Público" in resp.json()["detail"]
+
+
+def test_index_incluye_atribucion_chilecompra() -> None:
+    """La página cita la fuente de los datos (términos de uso API ChileCompra)."""
+    resp = TestClient(app).get("/")
+    assert "Fuente: Dirección ChileCompra" in resp.text
+
+
+def test_sin_constantes_muertas_de_refresco() -> None:
+    """No existe un refresco forzado: la caché TTL es el único límite."""
+    assert not hasattr(web_module, "FORCE_REFRESH_MIN_INTERVAL")

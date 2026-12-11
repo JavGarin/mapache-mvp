@@ -143,7 +143,7 @@ def _load_yaml(path: Path) -> dict:
         if field not in data:
             raise ConfigError(
                 f"Campo '{field}' ausente en {path}. "
-                "Revisa .agents/harness/config.example.yaml."
+                "Revisa config.yaml del repositorio."
             )
 
     return data

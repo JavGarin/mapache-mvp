@@ -138,3 +138,29 @@ def test_telegram_notifier_sanitizes_token_in_error() -> None:
 
         assert secret_token not in str(exc_info.value)
         assert "<redacted>" in str(exc_info.value)
+
+
+def test_mensajes_incluyen_atribucion_chilecompra() -> None:
+    """Cada mensaje cita la fuente (términos de uso API ChileCompra)."""
+    from mapache.notifier import (
+        ATRIBUCION,
+        MAX_MSG_CHARS,
+        build_messages_with_lics,
+    )
+
+    lics = [
+        Licitacion(
+            codigo_externo=f"{i:04d}-1-LE26",
+            nombre="Desarrollo de software " + "x" * 150,
+            codigo_estado=5,
+            fecha_cierre="2026-12-30T15:00:00",
+        )
+        for i in range(60)
+    ]
+    bloques = build_messages_with_lics(lics, max_chars=MAX_MSG_CHARS)
+
+    assert ATRIBUCION == "Fuente: Dirección ChileCompra"
+    assert len(bloques) > 1
+    for texto, _ in bloques:
+        assert texto.endswith(ATRIBUCION)
+        assert len(texto) <= MAX_MSG_CHARS

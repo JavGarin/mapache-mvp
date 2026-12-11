@@ -79,18 +79,26 @@ compra_agil:
     - pagina web
     - sitio web
     - tienda en linea
+    - tienda online
     - ecommerce
     - comercio electronico
     - app
     - aplicacion movil
     - landing
     - hosting
-    - dominio
     - desarrollo web
     - diseno web
+    - rediseno
     - mantencion web
     - software
-    - sistema
+    - sistema informatico
+    - sistema de informacion
+    - sistema web
+    - dominio web
+    - portal web
+    - intranet
+    - chatbot
+    - programacion
   exclude:
     - licencia
     - computador

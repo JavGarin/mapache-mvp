@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TELEGRAM_TIMEOUT = 10  # segundos
 MAX_MSG_CHARS = 3800  # límite de caracteres por mensaje de Telegram (margen < 4096)
+# Exigido por los términos de uso de la API al publicar datos sin modificar.
+ATRIBUCION = "Fuente: Dirección ChileCompra"
+_FOOTER = f"\n\n{ATRIBUCION}"
 
 
 class NotifierError(Exception):
@@ -72,7 +75,7 @@ def build_messages_with_lics(
     total = len(licitaciones)
     # Encabezado de referencia para estimar tamaño (sobrestima ligeramente)
     _ref_header = f"Mapache: {total} licitaciones nuevas (99/99)\n\n"
-    header_budget = len(_ref_header)
+    header_budget = len(_ref_header) + len(_FOOTER)
 
     # Primera pasada: agrupar licitaciones en bloques respetando max_chars
     blocks: list[list[Licitacion]] = []
@@ -98,7 +101,7 @@ def build_messages_with_lics(
     for i, block in enumerate(blocks, 1):
         header = f"Mapache: {total} licitaciones nuevas ({i}/{num_msgs})\n\n"
         body = "\n\n".join(format_message(lic) for lic in block)
-        result.append((header + body, block))
+        result.append((header + body + _FOOTER, block))
 
     return result
 

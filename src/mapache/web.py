@@ -28,7 +28,6 @@ from mapache.pipeline import _sort_by_cierre
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 300  # 5 minutos
-FORCE_REFRESH_MIN_INTERVAL = 60  # Al menos 60 s para refresco forzado
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
 
 MESES_ES = [
@@ -352,6 +351,10 @@ _HTML_STYLE = """
       border: 1px solid var(--border); padding: 8px 14px;
       border-radius: 6px; font-size: 0.82rem; margin-bottom: 12px;
     }
+    .source-note {
+      color: var(--text-muted); font-size: 0.78rem;
+      text-align: center; margin: 24px 0 8px;
+    }
     .list { display: flex; flex-direction: column; gap: 10px; }
     .card {
       background: var(--card-bg); border: 1px solid var(--border);
@@ -487,6 +490,7 @@ _HTML_BODY = """\
         </div>
       </div>
     </div>
+    <p class="source-note">Fuente: Direcci\u00f3n ChileCompra</p>
   </div>"""
 
 _HTML_SCRIPT = """\

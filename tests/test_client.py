@@ -237,3 +237,49 @@ def test_fetch_active_no_expone_ticket_en_logs(
 
     for record in caplog.records:
         assert secret_ticket not in record.message
+
+
+def test_fetch_active_429_no_reintenta_y_explica_cuota() -> None:
+    """HTTP 429: cuota diaria (10.000/ticket) agotada; no reintentar."""
+    resp = MagicMock()
+    resp.status_code = 429
+    resp.text = "Too many requests"
+    mock_session = MagicMock(spec=requests.Session)
+    mock_session.get.return_value = resp
+    mock_sleep = MagicMock()
+
+    with pytest.raises(ClientError, match="(?i)límite"):
+        fetch_active("fake-ticket", session=mock_session, sleeper=mock_sleep)
+
+    assert mock_session.get.call_count == 1
+    mock_sleep.assert_not_called()
+
+
+def test_fetch_active_error_de_red_no_filtra_ticket() -> None:
+    """El ticket va en la URL (v1): no debe quedar en el error ni en su causa."""
+    secret = "SUPER_SECRET_TICKET_ABC"
+    url = f"https://api.mercadopublico.cl/x?estado=activas&ticket={secret}"
+    mock_session = MagicMock(spec=requests.Session)
+    mock_session.get.side_effect = requests.ConnectionError(f"Max retries: {url}")
+
+    with pytest.raises(ClientError) as exc_info:
+        fetch_active(secret, session=mock_session, sleeper=MagicMock())
+
+    err = exc_info.value
+    assert secret not in str(err)
+    assert err.__cause__ is None or secret not in str(err.__cause__)
+
+
+def test_fetch_active_4xx_no_filtra_ticket_del_cuerpo() -> None:
+    """Si la API devuelve el ticket en el cuerpo del error, se oculta."""
+    secret = "SUPER_SECRET_TICKET_DEF"
+    resp = MagicMock()
+    resp.status_code = 400
+    resp.text = f"Ticket invalido: {secret}"
+    mock_session = MagicMock(spec=requests.Session)
+    mock_session.get.return_value = resp
+
+    with pytest.raises(ClientError) as exc_info:
+        fetch_active(secret, session=mock_session, sleeper=MagicMock())
+
+    assert secret not in str(exc_info.value)

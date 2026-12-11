@@ -1,0 +1,77 @@
+{
+  "success": "OK",
+  "trace": null,
+  "payload": {
+    "codigo": "2074-55-COT26",
+    "nombre": "REQUERIMIENTO DE COTIZACIÓN 4 PENDONES  INSTITUCIONALES ROLLER ",
+    "descripcion": "El Departamento Provincial de Educación Magallanes requiere adquirir pendones institucionales similares, tipo Roller siguientes características. \nMedidas : 100x200 cm\ncantidad: 04\nImpresión: Tela PVC o papel sintético.\nDebe incluír\nBolso de traslado.\nDiseño a definir una vez adjudicado  ",
+    "estado": {
+      "id_estado": 3,
+      "codigo": "cerrada",
+      "glosa": "Cerrada"
+    },
+    "convocatoria": {
+      "estado_convocatoria": 1,
+      "descripcion": "Primer llamado",
+      "fecha_cierre_primer_llamado": "2026-11-03 11:00",
+      "fecha_cierre_segundo_llamado": "2026-11-08 02:03"
+    },
+    "fechas": {
+      "fecha_publicacion": "2026-10-29 19:56",
+      "fecha_cierre": "2026-11-03 11:00",
+      "fecha_ultimo_cambio": "2026-11-03 11:05",
+      "fecha_cancelacion": null
+    },
+    "entrega": {
+      "direccion_entrega": "El Ovejero N°0285",
+      "plazo_entrega_dias": 3
+    },
+    "documentos": [
+      {
+        "id": 2058494,
+        "nombre": "TERMINOS DE REFERENCIA PENDONES INSTITUCIONALES DEPROV.pdf"
+      }
+    ],
+    "presupuesto": {
+      "tipo_presupuesto": "Estimado",
+      "moneda": "CLP",
+      "presupuesto_estimado": 260000,
+      "monto_disponible": 260000,
+      "monto_disponible_clp": 260000,
+      "valor_cambio_moneda": null,
+      "fecha_cambio_moneda": null
+    },
+    "id_orden_compra": null,
+    "institucion": {
+      "organismo_comprador": "Departamento Provincial de Educación de Magallanes",
+      "rut": "60.902.072-5",
+      "unidad_compra": "Departamento Provincial de Magallanes",
+      "region": 12,
+      "nombre_region": "Región de Magallanes y de la Antártica"
+    },
+    "productos_solicitados": [
+      {
+        "codigo_producto": 82101502,
+        "nombre": "Publicidad en carteles",
+        "descripcion": "4 PENDONES INSTITUCIONALES MEDIDAS 100X  200 CM, PARA EL DEPARTAMENTO PROVINCIAL DE EDUCACIÓN DE MAGALLANES, EN TELA PVC O PAPEL SINTÉTICO, QUE INCLUYA BOLSO DE TRASLADO. \n(Ver archivo adjunto) ",
+        "cantidad": 2,
+        "unidad_medida": "EA"
+      }
+    ],
+    "proveedores_cotizando": [],
+    "resumen": {
+      "multa_sancion": 0,
+      "total_ofertas_recibidas": 18,
+      "total_demandas": 0
+    },
+    "motivos": {
+      "motivo_cancelacion": null,
+      "motivo_desierta": null
+    },
+    "flags": {
+      "considera_requisitos_medioambientales": true,
+      "considera_requisitos_impacto_social_economico": true
+    }
+  },
+  "errors": null
+}
