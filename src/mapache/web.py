@@ -1,5 +1,8 @@
 """Servidor web local Mapache (FastAPI + single-page HTML).
 
+Lee licitaciones y Compras Ágiles de la base que mantiene el bot (Supabase con
+``DATABASE_URL``; si no, ``state.db``). Nunca llama a la API: buscar no gasta cuota.
+
 Ejecutar:
     python -m mapache.web
 """
@@ -9,7 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from dataclasses import dataclass
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,16 +22,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from mapache.client import ClientError, Licitacion, fetch_active
-from mapache.compra_agil import (
-    CompraAgil,
-    CompraAgilError,
-    fetch_publicadas,
-    ficha_url,
-)
 from mapache.config import load_config
 from mapache.matcher import matches
-from mapache.pipeline import _sort_by_cierre
+from mapache.store import Catalogo, connect, listar_abiertos
 
 logger = logging.getLogger(__name__)
 
@@ -52,26 +48,10 @@ MESES_ES = [
 ]
 
 
-@dataclass
-class SearchCache:
-    """Caché en memoria de resultados de búsqueda."""
+SIN_DATOS = "A\u00fan no hay datos guardados. Ejecuta el bot: python -m mapache"
 
-    raw_items: list[Licitacion]
-    fetched_at: float  # time.time()
-    fetched_at_iso: str
-
-
-@dataclass
-class CACache:
-    """Caché en memoria de resultados de Compra Ágil."""
-
-    raw_items: list[CompraAgil]
-    fetched_at: float
-    fetched_at_iso: str
-
-
-_CACHE: SearchCache | None = None
-_CA_CACHE: CACache | None = None
+# (instante monotónico de lectura, catálogo por fuente)
+_CACHE: tuple[float, dict[str, Catalogo]] | None = None
 
 app = FastAPI(title="Mapache", docs_url=None, redoc_url=None)
 
@@ -97,47 +77,16 @@ def format_santiago_now(now_dt: datetime | None = None) -> str:
     return f"{dt.day} {mes} {dt.year}, {dt.strftime('%H:%M')}"
 
 
-def parse_cierre_dt(fecha_str: str) -> datetime | None:
-    """Parsea una cadena de FechaCierre asumiendo hora local de Chile."""
-    if not fecha_str or not fecha_str.strip():
-        return None
-    cleaned = fecha_str.strip()
-    try:
-        # ISO con o sin 'Z' / offset
-        if cleaned.endswith("Z"):
-            cleaned = cleaned[:-1]
-        dt = datetime.fromisoformat(cleaned)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=TZ_SANTIAGO)
-        else:
-            dt = dt.astimezone(TZ_SANTIAGO)
-        return dt
-    except ValueError:
-        return None
-
-
-def parse_cierre_ca(cierre_iso: str) -> datetime | None:
-    """Parsea un ISO UTC string de CompraAgil y convierte a America/Santiago.
-
-    ``cierre_iso`` tiene tzinfo UTC (producido por ``parse_fecha_cierre``).
-    Devuelve None si está vacío.
-    """
-    if not cierre_iso:
-        return None
-    try:
-        dt = datetime.fromisoformat(cierre_iso)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
-        return dt.astimezone(TZ_SANTIAGO)
-    except ValueError:
-        return None
+def _ahora() -> datetime:
+    """Hora actual en Chile (reemplazable en tests)."""
+    return datetime.now(TZ_SANTIAGO)
 
 
 def format_cierre_info(
-    fecha_cierre_str: str,
+    cierre: datetime | None,
     now_dt: datetime | None = None,
 ) -> dict[str, Any]:
-    """Calcula el estado y formato de cierre para una licitación.
+    """Calcula el estado y formato de cierre (``cierre`` con zona) en hora de Chile.
 
     Devuelve dict con:
     - cierre_fmt: ej. "29 oct 2026, 18:00" o "Cierre: no informado"
@@ -151,14 +100,15 @@ def format_cierre_info(
     else:
         now = now.astimezone(TZ_SANTIAGO)
 
-    cierre_dt = parse_cierre_dt(fecha_cierre_str)
-    if cierre_dt is None:
+    if cierre is None:
         return {
             "cierre_fmt": "Cierre: no informado",
             "relative": None,
             "is_closed": False,
             "is_urgent": False,
         }
+
+    cierre_dt = cierre.astimezone(TZ_SANTIAGO)
 
     # Formateo absoluto: "29 oct 2026, 18:00"
     mes = MESES_ES[cierre_dt.month]
@@ -196,65 +146,6 @@ def format_cierre_info(
         "is_urgent": is_urgent,
     }
 
-
-def format_cierre_info_ca(
-    cierre_iso: str,
-    now_dt: datetime | None = None,
-) -> dict[str, Any]:
-    """Calcula estado y formato de cierre para un item de Compra Ágil.
-
-    ``cierre_iso`` es el valor de ``CompraAgil.cierre`` (UTC con tzinfo).
-    """
-    now = now_dt if now_dt is not None else datetime.now(TZ_SANTIAGO)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=TZ_SANTIAGO)
-    else:
-        now = now.astimezone(TZ_SANTIAGO)
-
-    cierre_dt = parse_cierre_ca(cierre_iso)
-    if cierre_dt is None:
-        return {
-            "cierre_fmt": "Cierre: no informado",
-            "relative": None,
-            "is_closed": False,
-            "is_urgent": False,
-        }
-
-    mes = MESES_ES[cierre_dt.month]
-    cierre_fmt = (
-        f"{cierre_dt.day} {mes} {cierre_dt.year}, {cierre_dt.strftime('%H:%M')}"
-    )
-
-    diff = cierre_dt - now
-    total_seconds = diff.total_seconds()
-
-    if total_seconds < 0:
-        return {
-            "cierre_fmt": cierre_fmt,
-            "relative": "cerrada",
-            "is_closed": True,
-            "is_urgent": False,
-        }
-
-    days_diff = (cierre_dt.date() - now.date()).days
-    if days_diff == 0:
-        relative = "cierra hoy"
-    elif days_diff == 1:
-        relative = "cierra mañana"
-    else:
-        relative = f"en {days_diff} días"
-
-    return {
-        "cierre_fmt": cierre_fmt,
-        "relative": relative,
-        "is_closed": False,
-        "is_urgent": total_seconds < 86400,
-    }
-
-
-# ---------------------------------------------------------------------------
-# HTML de la aplicación — dos pestañas: Licitaciones y Compra Ágil
-# ---------------------------------------------------------------------------
 
 _HTML_STYLE = """
     :root {
@@ -337,10 +228,6 @@ _HTML_STYLE = """
       font-size: 0.875rem; color: var(--text-muted); margin-bottom: 16px;
     }
     .counter { font-weight: 600; color: var(--text); }
-    .cache-pill {
-      background: var(--tag-bg); padding: 2px 8px; border-radius: 4px;
-      font-size: 0.75rem; font-weight: 500; border: 1px solid var(--border);
-    }
     .error-box {
       background: #fef2f2; color: #991b1b; border: 1px solid #fecaca;
       padding: 12px 16px; border-radius: 6px; margin-bottom: 16px;
@@ -456,12 +343,8 @@ _HTML_BODY = """\
       <div class="status-bar" id="statusBarLic" style="display:none;">
         <div>
           <span class="counter" id="counterLic">0 de 0</span> licitaciones
-          <span id="hiddenCountLic"
-                style="display:none;font-size:0.8rem;margin-left:6px;"></span>
         </div>
         <div>
-          <span id="cacheBadgeLic" class="cache-pill"
-                style="display:none;">En cach\u00e9</span>
           <span id="fetchedAtLic"></span>
         </div>
       </div>
@@ -476,12 +359,8 @@ _HTML_BODY = """\
       <div class="status-bar" id="statusBarCA" style="display:none;">
         <div>
           <span class="counter" id="counterCA">0 de 0</span> cotizaciones
-          <span id="hiddenCountCA"
-                style="display:none;font-size:0.8rem;margin-left:6px;"></span>
         </div>
         <div>
-          <span id="cacheBadgeCA" class="cache-pill"
-                style="display:none;">En cach\u00e9</span>
           <span id="fetchedAtCA"></span>
         </div>
       </div>
@@ -539,13 +418,11 @@ _HTML_SCRIPT = """\
           (lic.matched||0) + ' de ' + (lic.total||0);
         document.getElementById('fetchedAtLic').textContent =
           lic.fetched_at ? 'Actualizado: ' + lic.fetched_at : '';
-        document.getElementById('cacheBadgeLic').style.display =
-          lic.from_cache ? 'inline-block' : 'none';
-        var hcLic = document.getElementById('hiddenCountLic');
-        if (lic.hidden_closed && lic.hidden_closed > 0) {
-          hcLic.textContent = '(' + lic.hidden_closed + ' ya cerradas ocultas)';
-          hcLic.style.display = 'inline';
-        } else { hcLic.style.display = 'none'; }
+
+        if (lic.error) {
+          errorBox.textContent = 'Licitaciones: ' + lic.error;
+          errorBox.style.display = 'block';
+        }
 
         var ca = data.compra_agil || {};
         rawCA = ca.items || [];
@@ -555,13 +432,6 @@ _HTML_SCRIPT = """\
           (ca.matched||0) + ' de ' + (ca.total||0);
         document.getElementById('fetchedAtCA').textContent =
           ca.fetched_at ? 'Actualizado: ' + ca.fetched_at : '';
-        document.getElementById('cacheBadgeCA').style.display =
-          ca.from_cache ? 'inline-block' : 'none';
-        var hcCA = document.getElementById('hiddenCountCA');
-        if (ca.hidden_closed && ca.hidden_closed > 0) {
-          hcCA.textContent = '(' + ca.hidden_closed + ' ya cerradas ocultas)';
-          hcCA.style.display = 'inline';
-        } else { hcCA.style.display = 'none'; }
 
         var errBoxCA = document.getElementById('errorBoxCA');
         if (ca.error) {
@@ -650,7 +520,7 @@ _HTML_SCRIPT = """\
       var filtered = rawCA.filter(function(it) {
         if (!q) return true;
         return (it.nombre||'').toLowerCase().includes(q) ||
-               (it.codigo||'').toLowerCase().includes(q);
+               (it.code||'').toLowerCase().includes(q);
       });
       var el = document.getElementById('resultsCA');
       if (!filtered.length) {
@@ -670,10 +540,10 @@ _HTML_SCRIPT = """\
           : '<span class="card-title-plain">' + escapeHtml(it.nombre) + '</span>';
         return '<div class="card ' + uc + '">' + titleEl +
           '<div class="card-meta">' +
-          '<span><strong>C\u00f3digo:</strong> ' + escapeHtml(it.codigo) + '</span>'+
+          '<span><strong>C\u00f3digo:</strong> ' + escapeHtml(it.code) + '</span>'+
           '<span><strong>Cierre:</strong> ' + escapeHtml(it.cierre_fmt) + '</span>' +
           badgeHtml(it) +
-          '<button class="btn-copy" data-val="' + escapeHtml(it.codigo) +
+          '<button class="btn-copy" data-val="' + escapeHtml(it.code) +
           '" onclick="copyText(this.getAttribute(\\'data-val\\'),this)">' +
           'Copiar c\u00f3digo</button>' +
           '</div></div>';
@@ -734,145 +604,81 @@ def index() -> str:
     )
 
 
+def _catalogos() -> dict[str, Catalogo]:
+    """Lee ambas fuentes de la base, con caché breve en memoria."""
+    global _CACHE
+
+    if _CACHE is not None and time.monotonic() - _CACHE[0] < CACHE_TTL_SECONDS:
+        return _CACHE[1]
+
+    now = _ahora().astimezone(UTC).isoformat()
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    with closing(connect(database_url, Path("state.db"))) as conn:
+        datos = {
+            fuente: listar_abiertos(conn, fuente, now=now)
+            for fuente in ("licitacion", "compra_agil")
+        }
+    if all(cat.actualizado for cat in datos.values()):
+        _CACHE = (time.monotonic(), datos)
+    return datos
+
+
+def _resultado(
+    cat: Catalogo, include: list[str], exclude: list[str], now_dt: datetime
+) -> dict[str, Any]:
+    """Filtra un catálogo por palabras clave y lo formatea para la página."""
+    total = 0
+    items = []
+    for it in cat.items:
+        info = format_cierre_info(it.cierre, now_dt=now_dt)
+        if info["is_closed"]:  # cerró mientras estaba en caché
+            continue
+        total += 1
+        if matches(it.nombre, include, exclude):
+            items.append(
+                {
+                    "code": it.code,
+                    "nombre": it.nombre,
+                    "url": it.url,
+                    "cierre_fmt": info["cierre_fmt"],
+                    "relative": info["relative"],
+                    "is_urgent": info["is_urgent"],
+                }
+            )
+    return {
+        "total": total,
+        "matched": len(items),
+        "fetched_at": format_santiago_now(cat.actualizado) if cat.actualizado else "",
+        "items": items,
+        "error": None if cat.actualizado else SIN_DATOS,
+    }
+
+
 @app.post("/api/search")
 def search() -> dict[str, Any]:
-    """Consulta Mercado Público y Compra Ágil, devuelve ambas fuentes."""
-    global _CACHE, _CA_CACHE
+    """Busca en la base las licitaciones y Compras Ágiles abiertas del perfil."""
+    cfg = load_config(require_secrets=False)  # también carga .env (DATABASE_URL)
+    try:
+        datos = _catalogos()
+    except Exception as exc:  # noqa: BLE001
+        # Solo el tipo: el texto del error puede incluir la URL con la contraseña.
+        logger.error("Error al leer la base de datos: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo leer la base de datos. Intenta de nuevo.",
+        ) from None
 
-    now = time.time()
-    now_dt = datetime.now(TZ_SANTIAGO)
-    cfg = load_config(require_secrets=False)
-
-    ticket = os.environ.get("MP_TICKET", "").strip() or cfg.mp_ticket
-
-    # --- Licitaciones ---
-    from_cache_lic = False
-    raw_lics: list[Licitacion]
-    fetched_at_lic: str
-    lic_error: str | None = None
-
-    if _CACHE is not None and (now - _CACHE.fetched_at) < CACHE_TTL_SECONDS:
-        raw_lics = _CACHE.raw_items
-        fetched_at_lic = _CACHE.fetched_at_iso
-        from_cache_lic = True
-    else:
-        if not ticket:
-            raise HTTPException(
-                status_code=500,
-                detail="MP_TICKET no configurado en el archivo .env",
-            )
-        try:
-            raw_lics = fetch_active(ticket=ticket)
-            fetched_at_lic = format_santiago_now(now_dt)
-            _CACHE = SearchCache(
-                raw_items=raw_lics, fetched_at=now, fetched_at_iso=fetched_at_lic
-            )
-        except ClientError as exc:
-            logger.error("Error al consultar licitaciones: %s", exc)
-            raise HTTPException(
-                status_code=502,
-                detail=f"Error al consultar Mercado P\u00fablico: {exc}",
-            ) from None
-
-    matched_lics = [
-        lic for lic in raw_lics if matches(lic.nombre, cfg.include, cfg.exclude)
-    ]
-    ordered_lics = _sort_by_cierre(matched_lics)
-    lic_items = []
-    hidden_closed_lic = 0
-    for lic in ordered_lics:
-        ci = format_cierre_info(lic.fecha_cierre, now_dt=now_dt)
-        if ci["is_closed"]:
-            hidden_closed_lic += 1
-            continue
-        lic_items.append(
-            {
-                "code": lic.codigo_externo,
-                "nombre": lic.nombre,
-                "cierre": lic.fecha_cierre,
-                "cierre_fmt": ci["cierre_fmt"],
-                "relative": ci["relative"],
-                "is_urgent": ci["is_urgent"],
-                "url": lic.url,
-            }
-        )
-
-    licitaciones_result: dict[str, Any] = {
-        "total": len(raw_lics),
-        "matched": len(lic_items),
-        "hidden_closed": hidden_closed_lic,
-        "fetched_at": fetched_at_lic,
-        "from_cache": from_cache_lic,
-        "items": lic_items,
-        "error": lic_error,
+    now_dt = _ahora()
+    ca = cfg.compra_agil
+    return {
+        "licitaciones": _resultado(
+            datos["licitacion"], cfg.include, cfg.exclude, now_dt
+        ),
+        "compra_agil": {
+            **_resultado(datos["compra_agil"], ca.include, ca.exclude, now_dt),
+            "search_url": ca.search_url,
+        },
     }
-
-    # --- Compra Ágil ---
-    from_cache_ca = False
-    raw_ca: list[CompraAgil]
-    fetched_at_ca: str
-    ca_error: str | None = None
-
-    if _CA_CACHE is not None and (now - _CA_CACHE.fetched_at) < CACHE_TTL_SECONDS:
-        raw_ca = _CA_CACHE.raw_items
-        fetched_at_ca = _CA_CACHE.fetched_at_iso
-        from_cache_ca = True
-    else:
-        if not ticket:
-            ca_error = "MP_TICKET no configurado"
-            raw_ca = []
-            fetched_at_ca = ""
-        else:
-            try:
-                raw_ca = fetch_publicadas(
-                    ticket=ticket, max_pages=cfg.compra_agil.max_pages
-                )
-                fetched_at_ca = format_santiago_now(now_dt)
-                _CA_CACHE = CACache(
-                    raw_items=raw_ca,
-                    fetched_at=now,
-                    fetched_at_iso=fetched_at_ca,
-                )
-            except CompraAgilError as exc:
-                logger.error("Error al consultar Compra \u00c1gil: %s", exc)
-                ca_error = str(exc)
-                raw_ca = []
-                fetched_at_ca = ""
-
-    ca_inc = cfg.compra_agil.include
-    ca_exc = cfg.compra_agil.exclude
-    matched_ca = [ca for ca in raw_ca if matches(ca.nombre, ca_inc, ca_exc)]
-    ca_items = []
-    hidden_closed_ca = 0
-    for ca in matched_ca:
-        ci = format_cierre_info_ca(ca.cierre, now_dt=now_dt)
-        if ci["is_closed"]:
-            hidden_closed_ca += 1
-            continue
-        ca_items.append(
-            {
-                "codigo": ca.codigo,
-                "nombre": ca.nombre,
-                "url": ficha_url(ca.codigo),
-                "cierre": ca.cierre,
-                "cierre_fmt": ci["cierre_fmt"],
-                "relative": ci["relative"],
-                "is_urgent": ci["is_urgent"],
-            }
-        )
-
-    ca_result: dict[str, Any] = {
-        "total": len(raw_ca),
-        "matched": len(ca_items),
-        "hidden_closed": hidden_closed_ca,
-        "fetched_at": fetched_at_ca,
-        "from_cache": from_cache_ca,
-        "items": ca_items,
-        "error": ca_error,
-        "search_url": cfg.compra_agil.search_url,
-    }
-
-    return {"licitaciones": licitaciones_result, "compra_agil": ca_result}
 
 
 def main() -> None:

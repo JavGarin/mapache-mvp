@@ -1,6 +1,7 @@
 """Tests de T4 Store — sin red, DB en tmp_path (sin reloj real)."""
 
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -12,9 +13,11 @@ from mapache.store import (
     filter_new,
     get_watermark,
     is_new,
+    listar_abiertos,
     mark_sent,
     open_db,
     set_watermark,
+    upsert_compras_agiles,
     upsert_licitaciones,
 )
 
@@ -266,7 +269,7 @@ def test_connect_con_url_usa_postgres_sin_ddl(tmp_path: Path) -> None:
             database_url="postgresql://u:p@host:5432/db", sqlite_path=tmp_path / "x"
         )
     assert conn is fake
-    mock_connect.assert_called_once_with("postgresql://u:p@host:5432/db")
+    assert mock_connect.call_args.args == ("postgresql://u:p@host:5432/db",)
     assert fake.sql == []
     assert not (tmp_path / "x").exists()
 
@@ -278,3 +281,58 @@ def test_migracion_postgres_cubre_tablas_y_rls() -> None:
     for table in ("sent", "items", "sync_state"):
         assert f"create table if not exists public.{table}" in sql
         assert f"alter table public.{table} enable row level security" in sql
+
+
+def test_listar_abiertos_filtra_ordena_y_fecha(db: sqlite3.Connection) -> None:
+    sync = "2026-10-29T11:00:00+00:00"
+    lics = [
+        _lic("SIN", "Sin fecha"),
+        _lic("TARDE", "Cierra tarde", "2026-11-05T18:00:00"),
+        _lic("PRONTO", "Cierra pronto", "2026-10-30T10:00:00"),
+        _lic("CERRADA", "Ya cerro", "2026-10-28T10:00:00"),
+    ]
+    upsert_licitaciones(db, lics, now=sync)
+
+    cat = listar_abiertos(db, "licitacion", now="2026-10-29T15:00:00+00:00")
+
+    assert [it.code for it in cat.items] == ["PRONTO", "TARDE", "SIN"]
+    assert cat.items[0].cierre == datetime(2026, 10, 30, 13, tzinfo=UTC)
+    assert cat.items[2].cierre is None
+    assert cat.actualizado == datetime(2026, 10, 29, 11, tzinfo=UTC)
+    assert listar_abiertos(db, "compra_agil", now=sync).items == []
+    assert listar_abiertos(db, "compra_agil", now=sync).actualizado is None
+
+
+def test_listar_abiertos_omite_licitaciones_fuera_del_ultimo_listado(
+    db: sqlite3.Connection,
+) -> None:
+    """La API v1 entrega todas las activas: si una ya no viene, fue retirada."""
+    a = _lic("A", "Vigente", "2026-11-05T18:00:00")
+    b = _lic("B", "Revocada", "2026-11-05T18:00:00")
+    upsert_licitaciones(db, [a, b], now="2026-10-29T11:00:00+00:00")
+    upsert_licitaciones(db, [a], now="2026-10-29T23:00:00+00:00")
+
+    cat = listar_abiertos(db, "licitacion", now="2026-10-30T00:00:00+00:00")
+    assert [it.code for it in cat.items] == ["A"]
+
+
+def test_listar_abiertos_conserva_compras_agiles_de_lotes_previos(
+    db: sqlite3.Connection,
+) -> None:
+    """Compra Ágil es incremental: cada lote trae solo lo nuevo."""
+    from mapache.compra_agil import CompraAgil
+
+    for i, now in enumerate(("2026-10-29T11:00:00+00:00", "2026-10-29T23:00:00+00:00")):
+        ca = CompraAgil(f"CA-{i}", "X", "publicada", "2026-11-05T18:00:00+00:00")
+        upsert_compras_agiles(db, [ca], now=now)
+
+    cat = listar_abiertos(db, "compra_agil", now="2026-10-30T00:00:00+00:00")
+    assert [it.code for it in cat.items] == ["CA-0", "CA-1"]
+
+
+def test_connect_postgres_mantiene_viva_la_conexion() -> None:
+    """La carga inicial deja la conexión ociosa ~13 min mientras pagina la API."""
+    with patch("psycopg.connect") as mock:
+        connect("postgresql://u:p@h:5432/d", Path("x.db"))
+    assert mock.call_args.kwargs["keepalives_idle"] <= 60
+    assert mock.call_args.kwargs["connect_timeout"] > 0

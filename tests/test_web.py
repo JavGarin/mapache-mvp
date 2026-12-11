@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -12,69 +11,43 @@ import pytest
 from fastapi.testclient import TestClient
 
 import mapache.web as web_module
-from mapache.client import ClientError, Licitacion
-from mapache.compra_agil import CompraAgil, CompraAgilError
+from mapache.client import Licitacion
+from mapache.compra_agil import CompraAgil
 from mapache.config import CompraAgilConfig
-from mapache.web import (
-    app,
-    format_cierre_info,
-    format_cierre_info_ca,
-    format_santiago_now,
-)
+from mapache.store import open_db, upsert_compras_agiles, upsert_licitaciones
+from mapache.web import app, format_cierre_info, format_santiago_now
 
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
+AHORA = datetime(2026, 10, 29, 12, 0, 0, tzinfo=TZ_SANTIAGO)
+SYNC = "2026-10-29T11:00:00+00:00"  # 08:00 en Santiago
+
+
+def _lic(code: str, nombre: str, cierre: str) -> Licitacion:
+    return Licitacion(
+        codigo_externo=code, nombre=nombre, codigo_estado=5, fecha_cierre=cierre
+    )
+
 
 SAMPLE_LICS = [
-    Licitacion(
-        codigo_externo="L-FUTURA",
-        nombre="Desarrollo de Software Web Futura",
-        codigo_estado=5,
-        fecha_cierre="2026-11-05T18:00:00",
-    ),
-    Licitacion(
-        codigo_externo="L-HOY",
-        nombre="Plataforma Web Hoy",
-        codigo_estado=5,
-        fecha_cierre="2026-10-29T20:00:00",
-    ),
-    Licitacion(
-        codigo_externo="L-PASADA",
-        nombre="Servicio Desarrollo Web Pasada",
-        codigo_estado=5,
-        fecha_cierre="2026-10-28T10:00:00",
-    ),
-    Licitacion(
-        codigo_externo="L-SINFECHA",
-        nombre="Consultoria Software Sin Fecha",
-        codigo_estado=5,
-        fecha_cierre="",
-    ),
-    Licitacion(
-        codigo_externo="L-OTRO",
-        nombre="Adquisicion de Resmas de Papel",
-        codigo_estado=5,
-        fecha_cierre="2026-11-15T10:00:00",
-    ),
+    _lic("L-FUTURA", "Desarrollo de Software Web Futura", "2026-11-05T18:00:00"),
+    _lic("L-HOY", "Plataforma Web Hoy", "2026-10-29T20:00:00"),
+    _lic("L-PASADA", "Servicio Desarrollo Web Pasada", "2026-10-28T10:00:00"),
+    _lic("L-SINFECHA", "Consultoria Software Sin Fecha", ""),
+    _lic("L-OTRO", "Adquisicion de Resmas de Papel", "2026-11-15T10:00:00"),
 ]
 
 SAMPLE_CA = [
     CompraAgil(
-        codigo="1234-CA",
-        nombre="Desarrollo sitio web institucional",
-        estado="publicada",
-        cierre="2026-11-05T18:00:00+00:00",
+        "1234-CA",
+        "Desarrollo sitio web institucional",
+        "publicada",
+        "2026-11-05T18:00:00+00:00",
     ),
     CompraAgil(
-        codigo="5678-CA",
-        nombre="Adquisicion de sillas",
-        estado="publicada",
-        cierre="2026-11-10T12:00:00+00:00",
+        "5678-CA", "Adquisicion de sillas", "publicada", "2026-11-10T12:00:00+00:00"
     ),
     CompraAgil(
-        codigo="9999-CA",
-        nombre="Software de gestion",
-        estado="publicada",
-        cierre="2026-10-28T10:00:00+00:00",  # ya cerrada
+        "9999-CA", "Software de gestion", "publicada", "2026-10-28T10:00:00+00:00"
     ),
 ]
 
@@ -89,7 +62,28 @@ _DEFAULT_CA_CFG = CompraAgilConfig(
 @pytest.fixture(autouse=True)
 def _reset_cache() -> None:
     web_module._CACHE = None
-    web_module._CA_CACHE = None
+
+
+@pytest.fixture()
+def db_path(tmp_path: Path) -> Path:
+    """Base SQLite temporal, como la deja el bot tras una corrida."""
+    path = tmp_path / "web.db"
+    conn = open_db(path)
+    upsert_licitaciones(conn, SAMPLE_LICS, now=SYNC)
+    upsert_compras_agiles(conn, SAMPLE_CA, now=SYNC)
+    conn.close()
+    return path
+
+
+@pytest.fixture()
+def connect_mock(db_path: Path):
+    """La web usa la base temporal y un reloj fijo; nunca Supabase."""
+    with (
+        patch("mapache.web.connect", side_effect=lambda *_: open_db(db_path)) as mock,
+        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
+        patch("mapache.web._ahora", return_value=AHORA),
+    ):
+        yield mock
 
 
 def test_format_cierre_info_cases() -> None:
@@ -97,53 +91,51 @@ def test_format_cierre_info_cases() -> None:
     fixed_now = datetime(2026, 10, 29, 12, 0, 0, tzinfo=TZ_SANTIAGO)
 
     # 1. Cierra hoy en menos de 24h
-    res_hoy = format_cierre_info("2026-10-29T18:00:00", now_dt=fixed_now)
+    res_hoy = format_cierre_info(
+        datetime(2026, 10, 29, 18, tzinfo=TZ_SANTIAGO), now_dt=fixed_now
+    )
     assert res_hoy["cierre_fmt"] == "29 oct 2026, 18:00"
     assert res_hoy["relative"] == "cierra hoy"
     assert res_hoy["is_closed"] is False
     assert res_hoy["is_urgent"] is True
 
     # 2. Cierra mañana
-    res_manana = format_cierre_info("2026-10-30T10:00:00", now_dt=fixed_now)
+    res_manana = format_cierre_info(
+        datetime(2026, 10, 30, 10, tzinfo=TZ_SANTIAGO), now_dt=fixed_now
+    )
     assert res_manana["cierre_fmt"] == "30 oct 2026, 10:00"
     assert res_manana["relative"] == "cierra mañana"
     assert res_manana["is_closed"] is False
     assert res_manana["is_urgent"] is True  # 22 horas de diferencia (< 24 h)
 
     # 3. En N días (> 24h)
-    res_dias = format_cierre_info("2026-11-04T12:00:00", now_dt=fixed_now)
+    res_dias = format_cierre_info(
+        datetime(2026, 11, 4, 12, tzinfo=TZ_SANTIAGO), now_dt=fixed_now
+    )
     assert res_dias["cierre_fmt"] == "4 nov 2026, 12:00"
     assert res_dias["relative"] == "en 6 días"
     assert res_dias["is_closed"] is False
     assert res_dias["is_urgent"] is False
 
     # 4. Vacía / None
-    res_vacia = format_cierre_info("", now_dt=fixed_now)
+    res_vacia = format_cierre_info(None, now_dt=fixed_now)
     assert res_vacia["cierre_fmt"] == "Cierre: no informado"
     assert res_vacia["relative"] is None
     assert res_vacia["is_closed"] is False
     assert res_vacia["is_urgent"] is False
 
     # 5. Ya cerrada (pasada)
-    res_cerrada = format_cierre_info("2026-10-29T10:00:00", now_dt=fixed_now)
+    res_cerrada = format_cierre_info(
+        datetime(2026, 10, 29, 10, tzinfo=TZ_SANTIAGO), now_dt=fixed_now
+    )
     assert res_cerrada["relative"] == "cerrada"
     assert res_cerrada["is_closed"] is True
 
 
-def test_format_cierre_info_ca_utc() -> None:
-    """Verifica que format_cierre_info_ca convierte UTC -> Santiago correctamente."""
-    # Chile en octubre está en UTC-3 (horario de verano)
-    # 2026-11-03T11:00:00+00:00 UTC = 2026-11-03T08:00:00-03:00 Santiago
-    fixed_now = datetime(2026, 11, 1, 12, 0, 0, tzinfo=TZ_SANTIAGO)
-    res = format_cierre_info_ca("2026-11-03T11:00:00+00:00", now_dt=fixed_now)
-    assert res["is_closed"] is False
-    assert "2026" in res["cierre_fmt"]
-    # cierre_fmt debe mostrar hora Santiago (08:00), no UTC (11:00)
-    assert "08:00" in res["cierre_fmt"]
-
-    # Vacío
-    res_vacia = format_cierre_info_ca("", now_dt=fixed_now)
-    assert res_vacia["cierre_fmt"] == "Cierre: no informado"
+def test_format_cierre_info_convierte_utc_a_santiago() -> None:
+    """La base guarda UTC; la web muestra hora de Chile (UTC-3 en noviembre)."""
+    res = format_cierre_info(datetime(2026, 11, 3, 11, tzinfo=UTC), now_dt=AHORA)
+    assert res["cierre_fmt"] == "3 nov 2026, 08:00"
 
 
 def test_format_santiago_now() -> None:
@@ -190,227 +182,101 @@ def _make_cfg_mock(
     return mock_cfg
 
 
-def test_search_returns_two_sources() -> None:
-    """POST /api/search devuelve claves 'licitaciones' y 'compra_agil'."""
-    client = TestClient(app)
+def _buscar() -> dict:
+    resp = TestClient(app).post("/api/search")
+    assert resp.status_code == 200
+    return resp.json()
 
-    with (
-        patch("mapache.web.fetch_active", return_value=SAMPLE_LICS),
-        patch("mapache.web.fetch_publicadas", return_value=SAMPLE_CA),
-        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
-        patch.dict("os.environ", {"MP_TICKET": "test-ticket"}),
+
+def test_search_lee_licitaciones_abiertas_de_la_base(connect_mock: MagicMock) -> None:
+    """Oculta cerradas, muestra sin fecha al final y ordena por cierre."""
+    lic = _buscar()["licitaciones"]
+    assert [it["code"] for it in lic["items"]] == ["L-HOY", "L-FUTURA", "L-SINFECHA"]
+    assert lic["total"] == 4  # abiertas en la base, coincidan o no
+    assert lic["matched"] == 3
+    assert lic["items"][0]["cierre_fmt"] == "29 oct 2026, 20:00"
+    assert lic["items"][0]["url"] == SAMPLE_LICS[1].url
+    assert lic["items"][2]["cierre_fmt"] == "Cierre: no informado"
+
+
+def test_search_lee_compras_agiles_de_la_base(connect_mock: MagicMock) -> None:
+    ca = _buscar()["compra_agil"]
+    assert [it["code"] for it in ca["items"]] == ["1234-CA"]
+    assert ca["items"][0]["url"].endswith("/ficha?code=1234-CA")
+    assert (ca["total"], ca["matched"]) == (2, 1)
+
+
+def test_search_muestra_hora_de_ultima_sincronizacion(connect_mock: MagicMock) -> None:
+    """'Actualizado' es cuándo sincronizó el bot, no cuándo se buscó."""
+    data = _buscar()
+    assert data["licitaciones"]["fetched_at"] == "29 oct 2026, 08:00"
+    assert data["compra_agil"]["fetched_at"] == "29 oct 2026, 08:00"
+
+
+def test_search_no_necesita_ticket_ni_llama_a_la_api(
+    connect_mock: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MP_TICKET", raising=False)
+    with patch("requests.get") as mock_get:
+        _buscar()
+    mock_get.assert_not_called()
+
+
+def test_search_usa_database_url(
+    connect_mock: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/d")
+    _buscar()
+    assert connect_mock.call_args.args[0] == "postgresql://u:p@h:5432/d"
+
+
+def test_search_cache_evita_releer_la_base(connect_mock: MagicMock) -> None:
+    with patch("mapache.web.time.monotonic", return_value=1000.0) as reloj:
+        _buscar()
+        _buscar()
+        assert connect_mock.call_count == 1
+        reloj.return_value += web_module.CACHE_TTL_SECONDS
+        _buscar()
+        assert connect_mock.call_count == 2
+
+
+def test_search_cache_no_muestra_lo_que_cerro_despues(connect_mock: MagicMock) -> None:
+    _buscar()
+    with patch(
+        "mapache.web._ahora",
+        return_value=datetime(2026, 10, 29, 20, 1, tzinfo=TZ_SANTIAGO),
     ):
-        resp = client.post("/api/search")
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "licitaciones" in data
-        assert "compra_agil" in data
+        lic = _buscar()["licitaciones"]
+    assert connect_mock.call_count == 1
+    assert "L-HOY" not in [it["code"] for it in lic["items"]]
 
 
-def test_search_endpoint_oculta_cerradas_y_muestra_no_informadas() -> None:
-    """POST /api/search oculta licitaciones cerradas e incluye no informadas."""
-    client = TestClient(app)
-    fixed_now = datetime(2026, 10, 29, 12, 0, 0, tzinfo=TZ_SANTIAGO)
-
-    with (
-        patch("mapache.web.fetch_active", return_value=SAMPLE_LICS),
-        patch("mapache.web.fetch_publicadas", return_value=[]),
-        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
-        patch("mapache.web.datetime") as mock_dt,
-        patch.dict("os.environ", {"MP_TICKET": "test-ticket"}),
-    ):
-        mock_dt.now.return_value = fixed_now
-        mock_dt.fromisoformat.side_effect = datetime.fromisoformat
-        mock_dt.fromtimestamp.side_effect = datetime.fromtimestamp
-
-        resp = client.post("/api/search")
-        assert resp.status_code == 200
-        data = resp.json()
-        lic = data["licitaciones"]
-
-        assert lic["total"] == 5
-        # Coinciden 4 de las 5 (L-OTRO no es de software/web)
-        # De las 4: L-PASADA está cerrada -> debe ocultarse
-        # Quedan: L-HOY, L-FUTURA, L-SINFECHA
-        assert lic["hidden_closed"] == 1
-        assert lic["matched"] == 3
-
-        codes = [item["code"] for item in lic["items"]]
-        assert "L-PASADA" not in codes
-        assert "L-HOY" in codes
-        assert "L-FUTURA" in codes
-        assert "L-SINFECHA" in codes
-
-        # Verificar formateo de la sin fecha
-        sin_fecha_item = next(i for i in lic["items"] if i["code"] == "L-SINFECHA")
-        assert sin_fecha_item["cierre_fmt"] == "Cierre: no informado"
-
-
-def test_search_cache_mechanism() -> None:
-    """El caché en memoria evita consultas a la API dentro del TTL."""
-    client = TestClient(app)
-
-    with (
-        patch("mapache.web.fetch_active", return_value=SAMPLE_LICS) as mock_fetch,
-        patch("mapache.web.fetch_publicadas", return_value=[]),
-        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
-        patch.dict("os.environ", {"MP_TICKET": "test-ticket"}),
-    ):
-        # Primera consulta: va a la API
-        resp1 = client.post("/api/search")
-        assert resp1.status_code == 200
-        assert resp1.json()["licitaciones"]["from_cache"] is False
-        assert mock_fetch.call_count == 1
-
-        # Segunda consulta inmediata: sirve desde caché
-        resp2 = client.post("/api/search")
-        assert resp2.status_code == 200
-        assert resp2.json()["licitaciones"]["from_cache"] is True
-        assert mock_fetch.call_count == 1
-
-        # Simular avance de tiempo más allá del TTL (300 s)
-        assert web_module._CACHE is not None
-        web_module._CACHE.fetched_at = time.time() - 301
-
-        # Tercera consulta: caché expirado, refresca
-        resp3 = client.post("/api/search")
-        assert resp3.status_code == 200
-        assert resp3.json()["licitaciones"]["from_cache"] is False
-        assert mock_fetch.call_count == 2
-
-
-def test_search_ca_cache_independent() -> None:
-    """El caché de Compra Ágil es independiente del de licitaciones."""
-    client = TestClient(app)
-
-    with (
-        patch("mapache.web.fetch_active", return_value=SAMPLE_LICS) as mock_lic,
-        patch("mapache.web.fetch_publicadas", return_value=SAMPLE_CA) as mock_ca,
-        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
-        patch.dict("os.environ", {"MP_TICKET": "test-ticket"}),
-    ):
-        # Primera búsqueda: ambas fuentes van a la API
-        resp1 = client.post("/api/search")
-        assert resp1.status_code == 200
-        assert resp1.json()["licitaciones"]["from_cache"] is False
-        assert resp1.json()["compra_agil"]["from_cache"] is False
-        assert mock_lic.call_count == 1
-        assert mock_ca.call_count == 1
-
-        # Segunda: ambas en caché
-        resp2 = client.post("/api/search")
-        assert resp2.json()["licitaciones"]["from_cache"] is True
-        assert resp2.json()["compra_agil"]["from_cache"] is True
-        assert mock_lic.call_count == 1
-        assert mock_ca.call_count == 1
-
-        # Expirar solo caché de licitaciones
-        assert web_module._CACHE is not None
-        web_module._CACHE.fetched_at = time.time() - 301
-
-        resp3 = client.post("/api/search")
-        assert resp3.json()["licitaciones"]["from_cache"] is False
-        assert resp3.json()["compra_agil"]["from_cache"] is True
-        assert mock_lic.call_count == 2
-        assert mock_ca.call_count == 1
-
-
-def test_search_ca_error_shows_licitaciones() -> None:
-    """Si Compra Ágil falla, licitaciones se devuelven igual."""
-    client = TestClient(app)
-
-    with (
-        patch("mapache.web.fetch_active", return_value=SAMPLE_LICS),
-        patch(
-            "mapache.web.fetch_publicadas",
-            side_effect=CompraAgilError("API caída"),
-        ),
-        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
-        patch.dict("os.environ", {"MP_TICKET": "test-ticket"}),
-    ):
-        resp = client.post("/api/search")
-        assert resp.status_code == 200
-        data = resp.json()
-        # Licitaciones deben venir OK
-        assert data["licitaciones"]["error"] is None
-        assert data["licitaciones"]["total"] > 0
-        # CA debe traer error
-        assert data["compra_agil"]["error"] is not None
-        assert "API caída" in data["compra_agil"]["error"]
-
-
-def test_search_ca_filters_closed_and_matched() -> None:
-    """Compra Ágil: oculta cerradas, matched cuenta solo las visibles."""
-    client = TestClient(app)
-    fixed_now = datetime(2026, 10, 29, 12, 0, 0, tzinfo=TZ_SANTIAGO)
-
-    with (
-        patch("mapache.web.fetch_active", return_value=[]),
-        patch("mapache.web.fetch_publicadas", return_value=SAMPLE_CA),
-        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
-        patch("mapache.web.datetime") as mock_dt,
-        patch.dict("os.environ", {"MP_TICKET": "test-ticket"}),
-    ):
-        mock_dt.now.return_value = fixed_now
-        mock_dt.fromisoformat.side_effect = datetime.fromisoformat
-
-        resp = client.post("/api/search")
-        assert resp.status_code == 200
-        data = resp.json()
-        ca = data["compra_agil"]
-        # total = 3, matched por include (sitio web, software) = 2 (sillas excluido)
-        # 9999-CA está cerrada -> hidden_closed = 1, matched = 1
-        assert ca["hidden_closed"] >= 1
-        codigos = [it["codigo"] for it in ca["items"]]
-        assert "9999-CA" not in codigos
-        # Cada cotización enlaza a su ficha pública (sin iniciar sesión)
-        for it in ca["items"]:
-            assert it["url"].endswith("/ficha?code=" + it["codigo"])
-
-
-def test_search_without_ticket_fails() -> None:
-    """Si no hay ticket disponible, devuelve 500 con detalle amigable."""
-    client = TestClient(app)
-
-    with (
-        patch.dict("os.environ", {"MP_TICKET": ""}),
-        patch("mapache.web.load_config") as mock_cfg,
-    ):
-        from mapache.config import AppConfig
-
-        mock_cfg.return_value = AppConfig(
-            max_per_run=0,
-            include=["web"],
-            exclude=[],
-            mp_ticket="",
-            telegram_token="",
-            telegram_chat_id="",
-            compra_agil=CompraAgilConfig(
-                search_url="",
-                max_pages=10,
-                include=[],
-                exclude=[],
-            ),
-        )
-        resp = client.post("/api/search")
-        assert resp.status_code == 500
-        assert "MP_TICKET no configurado" in resp.json()["detail"]
-
-
-def test_search_api_error_returns_502() -> None:
-    """Si la API de Mercado Público falla, devuelve 502."""
-    client = TestClient(app)
-
+def test_search_base_vacia_explica_que_hacer(tmp_path: Path) -> None:
+    """Sin datos: aviso por fuente, y no se cachea el vacío."""
     with (
         patch(
-            "mapache.web.fetch_active",
-            side_effect=ClientError("Timeout conectando"),
-        ),
-        patch.dict("os.environ", {"MP_TICKET": "ticket-valido"}),
+            "mapache.web.connect", side_effect=lambda *_: open_db(tmp_path / "v.db")
+        ) as mock,
+        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
     ):
-        resp = client.post("/api/search")
-        assert resp.status_code == 502
-        assert "Error al consultar Mercado Público" in resp.json()["detail"]
+        data = _buscar()
+        _buscar()
+    assert "Aún no hay datos" in data["licitaciones"]["error"]
+    assert "Aún no hay datos" in data["compra_agil"]["error"]
+    assert mock.call_count == 2
+
+
+def test_search_error_de_base_no_filtra_credenciales(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with (
+        patch("mapache.web.connect", side_effect=OSError("postgresql://u:clave@h")),
+        patch("mapache.web.load_config", return_value=_make_cfg_mock()),
+    ):
+        resp = TestClient(app).post("/api/search")
+    assert resp.status_code == 502
+    assert "base de datos" in resp.json()["detail"]
+    assert "clave" not in resp.text + caplog.text
 
 
 def test_index_incluye_atribucion_chilecompra() -> None:

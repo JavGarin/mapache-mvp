@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -76,7 +77,16 @@ def connect(database_url: str, sqlite_path: Path) -> Conn:
     if database_url:
         import psycopg
 
-        return psycopg.connect(database_url)
+        # keepalives: la ingesta de Compra Ágil deja la conexión ociosa varios
+        # minutos mientras pagina la API y la red cortaría una conexión inactiva.
+        return psycopg.connect(
+            database_url,
+            connect_timeout=10,
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=5,
+        )
     return open_db(sqlite_path)
 
 
@@ -183,6 +193,60 @@ def upsert_compras_agiles(conn: Conn, items: list[CompraAgil], now: str) -> None
             )
             for ca in items
         ],
+    )
+
+
+@dataclass(frozen=True)
+class ItemGuardado:
+    """Licitación o Compra Ágil guardada en ``items``."""
+
+    code: str
+    nombre: str
+    cierre: datetime | None
+    url: str
+
+
+@dataclass(frozen=True)
+class Catalogo:
+    """Ítems abiertos de una fuente y cuándo se sincronizó por última vez."""
+
+    items: list[ItemGuardado]
+    actualizado: datetime | None
+
+
+def _a_datetime(valor: Any) -> datetime | None:
+    """Postgres entrega ``datetime``; SQLite, texto ISO."""
+    return datetime.fromisoformat(valor) if isinstance(valor, str) else valor
+
+
+def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
+    """Devuelve los ítems sin cerrar de ``source``, por cierre (sin fecha al final).
+
+    Licitaciones: solo las del último listado, porque la API v1 entrega todas las
+    activas y una ausente fue retirada. Compra Ágil es incremental: se usan todas.
+
+    Args:
+        now: Instante actual en ISO UTC.
+    """
+    (ultimo,) = conn.execute(
+        _sql(conn, "SELECT MAX(last_seen_at) FROM items WHERE source = ?"), (source,)
+    ).fetchone()
+    query = (
+        "SELECT code, nombre, cierre, url FROM items "
+        "WHERE source = ? AND (cierre IS NULL OR cierre > ?)"
+    )
+    params = [source, now]
+    if source == "licitacion":
+        query += " AND last_seen_at = ?"
+        params.append(ultimo)
+    query += " ORDER BY cierre IS NULL, cierre, code"
+    rows = conn.execute(_sql(conn, query), tuple(params)).fetchall()
+    return Catalogo(
+        items=[
+            ItemGuardado(code, nombre, _a_datetime(cierre), url or "")
+            for code, nombre, cierre, url in rows
+        ],
+        actualizado=_a_datetime(ultimo),
     )
 
 

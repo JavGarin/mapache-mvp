@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 
 def normalize(text: str) -> str:
@@ -58,6 +59,12 @@ def _phrase_re(phrase_norm: str) -> re.Pattern[str]:
     return re.compile(r"\b" + pattern + r"\b", re.UNICODE)
 
 
+@lru_cache(maxsize=4096)
+def _patron(phrase: str) -> re.Pattern[str]:
+    """Patrón de una frase cruda; en caché porque se evalúa contra miles de ítems."""
+    return _phrase_re(normalize(phrase))
+
+
 def matches(nombre: str, include: list[str], exclude: list[str]) -> bool:
     """Decide si una licitación es relevante según las listas include/exclude.
 
@@ -79,14 +86,10 @@ def matches(nombre: str, include: list[str], exclude: list[str]) -> bool:
     text_norm = normalize(nombre)
 
     # 1. Debe coincidir con al menos un include
-    include_hit = any(
-        _phrase_re(normalize(phrase)).search(text_norm) for phrase in include
-    )
+    include_hit = any(_patron(phrase).search(text_norm) for phrase in include)
     if not include_hit:
         return False
 
     # 2. No debe coincidir con ningún exclude
-    exclude_hit = any(
-        _phrase_re(normalize(phrase)).search(text_norm) for phrase in exclude
-    )
+    exclude_hit = any(_patron(phrase).search(text_norm) for phrase in exclude)
     return not exclude_hit

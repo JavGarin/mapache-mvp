@@ -15,10 +15,11 @@ cron 12 h (11:00, 23:00 UTC) → `GET licitaciones.json?estado=activas&ticket=$M
 → enviar por Telegram Bot API y registrar en DB solo los mensajes despachados con éxito.
 
 ## Flujo Web Local (Manual)
-`POST /api/search` consulta en paralelo/secuencia:
-1. **Licitaciones**: API v1 (`api.mercadopublico.cl`), filtrado con `include`/`exclude` global, ficha directa en `DetailsAcquisition.aspx`.
-2. **Compra Ágil**: API v2 Beta (`api2.mercadopublico.cl/v2/compra-agil`), filtrado con `compra_agil.include`/`exclude`, paginación hasta `compra_agil.max_pages` (10 por defecto), título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
-3. Caché en memoria independiente por fuente: TTL 300 s (no hay refresco forzado).
+`POST /api/search` lee la tabla `items` (Supabase con `DATABASE_URL`; si no, `state.db`).
+Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
+1. **Licitaciones**: abiertas y presentes en el último listado sincronizado; filtro `include`/`exclude`; enlace a `DetailsAcquisition.aspx`.
+2. **Compra Ágil**: abiertas; filtro `compra_agil.include`/`exclude`; título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
+3. "Actualizado" = última sincronización del bot (hasta 12 h). Caché en memoria de 300 s.
 4. Pie de página "Fuente: Dirección ChileCompra".
 
 ## Parámetros de Configuración (`config.yaml`)
@@ -26,12 +27,12 @@ cron 12 h (11:00, 23:00 UTC) → `GET licitaciones.json?estado=activas&ticket=$M
 - `include` / `exclude`: listas de matching para licitaciones clásicas.
 - `compra_agil`:
   - `search_url`: URL al buscador oficial de Compra Ágil.
-  - `max_pages`: tope de páginas a consultar por búsqueda (default 10).
+  - `max_pages`: tope de `fetch_publicadas` (sin uso desde que la web lee la base).
   - `include` / `exclude`: listas de matching para cotizaciones Compra Ágil.
 
 ## Presupuesto de Solicitudes y Reintentos
 - Pipeline Telegram: ≤ 2 solicitudes por ejecución. Límite del proveedor: 10.000/día.
-- Compra Ágil web: hasta `max_pages` solicitudes (máx. 10) de tamaño 50.
+- Web: 0 solicitudes (lee la base).
 - Ingesta Compra Ágil (bot): incremental desde la marca de agua (~63 páginas cada 12 h;
   primera carga 48 h, ~130 páginas), tope 200 páginas.
 - Reintentos: 2 con backoff (2 s, 6 s) solo ante 5xx o timeout. 4xx falla de inmediato.
