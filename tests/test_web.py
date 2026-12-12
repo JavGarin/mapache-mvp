@@ -42,6 +42,9 @@ SAMPLE_CA = [
         "Desarrollo sitio web institucional",
         "publicada",
         "2026-11-05T18:00:00+00:00",
+        organismo="Municipalidad de Talca",
+        region="Región del Maule",
+        monto_clp=1500000,
     ),
     CompraAgil(
         "5678-CA", "Adquisicion de sillas", "publicada", "2026-11-10T12:00:00+00:00"
@@ -204,6 +207,9 @@ def test_search_lee_compras_agiles_de_la_base(connect_mock: MagicMock) -> None:
     assert [it["code"] for it in ca["items"]] == ["1234-CA"]
     assert ca["items"][0]["url"].endswith("/ficha?code=1234-CA")
     assert (ca["total"], ca["matched"]) == (2, 1)
+    assert ca["items"][0]["datos"] == (
+        "Municipalidad de Talca · Región del Maule · $1.500.000"
+    )
 
 
 def test_search_muestra_hora_de_ultima_sincronizacion(connect_mock: MagicMock) -> None:

@@ -63,9 +63,8 @@ class CompraAgil:
 
     @property
     def datos(self) -> str:
-        """Línea "organismo · región · $monto" para el aviso, sin los ausentes."""
-        monto = f"${self.monto_clp:,}".replace(",", ".") if self.monto_clp else ""
-        return " · ".join(d for d in (self.organismo, self.region, monto) if d)
+        """Línea de datos para el aviso (ver ``linea_datos``)."""
+        return linea_datos(self.organismo, self.region, self.monto_clp)
 
 
 @dataclass(frozen=True)
@@ -92,6 +91,14 @@ class FetchResult:
 def ficha_url(codigo: str) -> str:
     """Enlace a la ficha pública de la cotización en el buscador oficial."""
     return FICHA_URL + codigo
+
+
+def linea_datos(
+    organismo: str | None, region: str | None, monto_clp: int | None
+) -> str:
+    """Une "organismo · región · $monto", sin los datos ausentes."""
+    monto = f"${monto_clp:,}".replace(",", ".") if monto_clp else ""
+    return " · ".join(d for d in (organismo, region, monto) if d)
 
 
 def parse_fecha_cierre(raw: str | None) -> str:

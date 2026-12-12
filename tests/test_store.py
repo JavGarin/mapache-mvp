@@ -281,6 +281,8 @@ def test_migracion_postgres_cubre_tablas_y_rls() -> None:
     for table in ("sent", "items", "sync_state"):
         assert f"create table if not exists public.{table}" in sql
         assert f"alter table public.{table} enable row level security" in sql
+    for columna in ("organismo text", "region text", "monto_clp bigint"):
+        assert f"add column if not exists {columna}" in sql
 
 
 def test_listar_abiertos_filtra_ordena_y_fecha(db: sqlite3.Connection) -> None:
@@ -336,3 +338,51 @@ def test_connect_postgres_mantiene_viva_la_conexion() -> None:
         connect("postgresql://u:p@h:5432/d", Path("x.db"))
     assert mock.call_args.kwargs["keepalives_idle"] <= 60
     assert mock.call_args.kwargs["connect_timeout"] > 0
+
+
+def test_compra_agil_guarda_organismo_region_y_monto(db: sqlite3.Connection) -> None:
+    from mapache.compra_agil import CompraAgil
+
+    cierre = "2026-11-05T18:00:00+00:00"
+    con = CompraAgil(
+        "CA-1",
+        "X",
+        "publicada",
+        cierre,
+        organismo="Municipalidad de Talca",
+        region="Región del Maule",
+        monto_clp=1500000,
+    )
+    sin = CompraAgil("CA-2", "Y", "publicada", cierre)
+    upsert_compras_agiles(db, [con, sin], now="2026-10-29T11:00:00+00:00")
+
+    cat = listar_abiertos(db, "compra_agil", now="2026-10-29T12:00:00+00:00")
+    assert [it.datos for it in cat.items] == [
+        "Municipalidad de Talca · Región del Maule · $1.500.000",
+        "",
+    ]
+    assert db.execute(
+        "SELECT organismo, region, monto_clp FROM items WHERE code = 'CA-2'"
+    ).fetchone() == (None, None, None)
+
+
+def test_open_db_agrega_columnas_a_una_base_anterior(tmp_path: Path) -> None:
+    """Una base local creada antes de estas columnas sigue sirviendo."""
+    path = tmp_path / "vieja.db"
+    vieja = sqlite3.connect(path)
+    vieja.execute(
+        "CREATE TABLE items (source TEXT NOT NULL, code TEXT NOT NULL, "
+        "nombre TEXT NOT NULL, cierre TEXT, url TEXT, first_seen_at TEXT NOT NULL, "
+        "last_seen_at TEXT NOT NULL, PRIMARY KEY (source, code))"
+    )
+    vieja.execute(
+        "INSERT INTO items VALUES ('compra_agil', 'CA-0', 'Previa', NULL, 'u', ?, ?)",
+        (SENT_AT, SENT_AT),
+    )
+    vieja.commit()
+    vieja.close()
+
+    conn = open_db(path)
+    (previa,) = listar_abiertos(conn, "compra_agil", now=SENT_AT).items
+    assert (previa.code, previa.datos) == ("CA-0", "")
+    conn.close()

@@ -37,7 +37,10 @@
 - [x] **C2 Avisos de Compra Ágil perdidos si falla Telegram**: la marca de agua avanza con
   `confirmar_compra_agil`, solo después de avisar el lote.
 
+### Bloque D — Web
+- [x] **D1 Organismo, región y monto en la web**: columnas en `items` (migración
+  `20261212000000`, aplicar antes de fusionar), línea en cada tarjeta y en el filtro.
+
 ### Backlog
-- Monto, organismo comprador, región en Web UI.
 - Consultas `q` en API v2.
 - Detalle masivo de cotizaciones.
