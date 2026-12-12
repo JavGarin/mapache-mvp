@@ -12,19 +12,21 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from mapache.config import load_config
-from mapache.matcher import matches
-from mapache.store import Catalogo, connect, listar_abiertos
+from mapache.config import AppConfig, ConfigError, load_config
+from mapache.matcher import matches, normalize
+from mapache.store import Catalogo, ItemGuardado, connect, listar_abiertos
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +56,20 @@ SIN_DATOS = "A\u00fan no hay datos guardados. Ejecuta el bot: python -m mapache"
 _CACHE: tuple[float, dict[str, Catalogo]] | None = None
 
 app = FastAPI(title="Mapache", docs_url=None, redoc_url=None)
+
+Texto = Annotated[str, Field(max_length=80)]
+Lista = Annotated[list[Texto], Field(max_length=50)]
+
+
+class Intereses(BaseModel):
+    """Lo que el usuario quiere ver. Región y monto: solo Compra Ágil."""
+
+    rubros: Lista = []
+    incluir: Lista = []
+    excluir: Lista = []
+    regiones: Lista = []
+    monto_min: int = Field(default=0, ge=0)
+
 
 # Montar assets si la carpeta existe
 ASSETS_DIR = Path(__file__).parent.parent.parent / "assets"
@@ -150,18 +166,18 @@ def format_cierre_info(
 _HTML_STYLE = """
     :root {
       --bg: #f8fafc; --card-bg: #ffffff; --text: #0f172a;
-      --text-muted: #64748b; --border: #e2e8f0; --primary: #0284c7;
-      --primary-hover: #0369a1; --tag-bg: #f1f5f9; --link: #0284c7;
-      --urgent-bg: #fff1f2; --urgent-text: #be123c;
-      --urgent-border: #fecdd3;
+      --text-muted: #475569; --border: #e2e8f0; --primary: #0369a1;
+      --primary-hover: #075985; --tag-bg: #f1f5f9; --link: #0369a1;
+      --urgent-bg: #fff1f2; --urgent-text: #9f1239;
+      --urgent-border: #fecdd3; --on-primary: #ffffff; --campo: #64748b;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --bg: #090d16; --card-bg: #131b2e; --text: #f1f5f9;
         --text-muted: #94a3b8; --border: #1e293b; --primary: #38bdf8;
         --primary-hover: #0ea5e9; --tag-bg: #1e293b; --link: #38bdf8;
-        --urgent-bg: #4c0519; --urgent-text: #fda4af;
-        --urgent-border: #9f1239;
+        --urgent-bg: #4c0519; --urgent-text: #ffe4e6;
+        --urgent-border: #9f1239; --on-primary: #082f49; --campo: #94a3b8;
       }
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -186,9 +202,8 @@ _HTML_STYLE = """
       image-rendering: crisp-edges;
     }
     h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
-    .controls { display: flex; align-items: center; gap: 12px; }
     button.btn-primary {
-      background: var(--primary); color: #fff; border: none;
+      background: var(--primary); color: var(--on-primary); border: none;
       padding: 8px 18px; border-radius: 6px; font-size: 0.95rem;
       font-weight: 600; cursor: pointer;
       display: inline-flex; align-items: center; gap: 6px;
@@ -217,17 +232,77 @@ _HTML_STYLE = """
     }
     .search-input {
       flex: 1; padding: 8px 14px; border-radius: 6px;
-      border: 1px solid var(--border); background: var(--card-bg);
-      color: var(--text); font-size: 0.95rem; outline: none;
-      transition: border-color 0.15s ease;
+      border: 1px solid var(--campo); background: var(--card-bg);
+      color: var(--text); font-size: 0.95rem; min-width: 0;
     }
-    .search-input:focus { border-color: var(--primary); }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+    }
+    .muted { color: var(--text-muted); font-size: 0.875rem; }
+    .info-note a { color: var(--link); font-weight: 600; }
+    .panel {
+      background: var(--card-bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px 18px; margin-bottom: 16px;
+    }
+    summary { cursor: pointer; }
+    summary h2 { display: inline; font-size: 1.1rem; margin-right: 8px; }
+    .panel form { display: grid; gap: 16px; margin-top: 14px; }
+    fieldset { border: none; min-width: 0; }
+    legend, .panel label { font-weight: 600; font-size: 0.9rem; }
+    .panel .opciones label {
+      display: inline-flex; align-items: center; gap: 8px;
+      min-height: 36px; padding: 4px 12px; font-weight: 400;
+      border: 1px solid var(--campo); border-radius: 18px; cursor: pointer;
+    }
+    .panel .opciones label:has(:checked) {
+      border-color: var(--primary); background: var(--tag-bg); font-weight: 600;
+    }
+    .opciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .opciones input { accent-color: var(--primary); width: 16px; height: 16px; }
+    .campos {
+      display: grid; gap: 16px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    }
+    .fila { display: flex; gap: 8px; margin-top: 6px; }
+    .panel input[type=text], .panel input[type=number] {
+      flex: 1; min-width: 0; padding: 8px 12px; border-radius: 6px;
+      border: 1px solid var(--campo); background: var(--bg);
+      color: var(--text); font: inherit; font-size: 0.95rem;
+    }
+    ::placeholder { color: var(--text-muted); opacity: 1; }
+    .sub { border-top: 1px solid var(--border); padding-top: 12px; }
+    .sub > summary { font-weight: 600; font-size: 0.9rem; }
+    .sub > *:not(summary) { margin-top: 10px; }
+    .sub > label { display: block; margin-bottom: 6px; }
+    .btn-sec {
+      background: var(--tag-bg); color: var(--text); font: inherit;
+      font-size: 0.9rem; border: 1px solid var(--campo);
+      border-radius: 6px; padding: 8px 12px; cursor: pointer;
+    }
+    .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+    .chips:not(:empty) { margin-top: 8px; }
+    .chips li {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: var(--tag-bg); border-radius: 14px;
+      padding: 2px 4px 2px 12px; font-size: 0.875rem; word-break: break-word;
+    }
+    .chips button {
+      background: none; border: none; color: var(--text); cursor: pointer;
+      width: 24px; height: 24px; border-radius: 12px; font-size: 1.1rem;
+    }
+    .pie {
+      display: flex; flex-wrap: wrap; gap: 8px;
+      align-items: center; justify-content: space-between;
+    }
+    .conteo { margin-bottom: 16px; font-weight: 600; }
     .status-bar {
       display: flex; justify-content: space-between;
       align-items: center; flex-wrap: wrap; gap: 8px;
       font-size: 0.875rem; color: var(--text-muted); margin-bottom: 16px;
     }
-    .counter { font-weight: 600; color: var(--text); }
     .error-box {
       background: #fef2f2; color: #991b1b; border: 1px solid #fecaca;
       padding: 12px 16px; border-radius: 6px; margin-bottom: 16px;
@@ -304,7 +379,7 @@ _HTML_HEAD = """\
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mapache \u2014 Licitaciones TI</title>
+  <title>Mapache \u2014 Oportunidades en Mercado P\u00fablico</title>
   {favicon_tag}
   <style>{style}</style>
 </head>"""
@@ -317,62 +392,96 @@ _HTML_BODY = """\
         {logo_img}
         <h1>Mapache</h1>
       </div>
-      <div class="controls">
-        <button id="searchBtn" class="btn-primary" onclick="doSearch()">
-          <span id="btnText">Buscar</span>
-        </button>
-      </div>
+      <button id="searchBtn" type="button" class="btn-primary"
+              onclick="buscar()">Actualizar</button>
     </header>
 
-    <div id="tabBar" class="tabs" style="display:none;">
-      <button class="tab-btn active" id="tabLic"
-              onclick="switchTab('lic')">Licitaciones</button>
-      <button class="tab-btn" id="tabCA" onclick="switchTab('ca')">
-        Compra \u00c1gil<span class="tab-badge">CA</span>
-      </button>
-    </div>
+    <details id="intereses" class="panel">
+      <summary>
+        <h2>Mis intereses</h2>
+        <span id="resumen" class="muted"></span>
+      </summary>
+      <form id="interesesForm" onsubmit="return false">
+        <fieldset>
+          <legend>Rubros</legend>
+          <div id="rubros" class="opciones"></div>
+        </fieldset>
 
-    <div class="toolbar" id="toolbar" style="display:none;">
-      <input type="text" id="filterInput" class="search-input"
-             placeholder="Filtrar por t\u00edtulo o c\u00f3digo..."
-             oninput="filterList()">
-    </div>
+        <div class="campos">
+          <div>
+            <label for="incluirInput">Buscar tambi\u00e9n estas palabras</label>
+            <div class="fila">
+              <input type="text" id="incluirInput" maxlength="80"
+                     placeholder="Ej.: gasfiter\u00eda">
+              <button type="button" class="btn-sec" onclick="agregar('incluir')"
+                      aria-label="Agregar palabra a buscar">Agregar</button>
+            </div>
+            <ul id="incluirLista" class="chips"></ul>
+          </div>
+          <div>
+            <label for="excluirInput">Ocultar si contiene</label>
+            <div class="fila">
+              <input type="text" id="excluirInput" maxlength="80"
+                     placeholder="Ej.: arriendo">
+              <button type="button" class="btn-sec" onclick="agregar('excluir')"
+                      aria-label="Agregar palabra a ocultar">Agregar</button>
+            </div>
+            <ul id="excluirLista" class="chips"></ul>
+          </div>
+        </div>
 
-    <div id="errorBox" class="error-box"></div>
+        <details id="soloCA" class="sub">
+          <summary>Regi\u00f3n y monto (solo Compra \u00c1gil)</summary>
+          <p class="muted">Las licitaciones no informan estos datos en el listado.
+            Las Compras \u00c1giles que no los traen se muestran igual.</p>
+          <fieldset>
+            <legend>Regiones (ninguna marcada = todas)</legend>
+            <div id="regiones" class="opciones"></div>
+          </fieldset>
+          <label for="montoInput">Monto m\u00ednimo en pesos</label>
+          <input type="number" id="montoInput" min="0" step="1" inputmode="numeric"
+                 placeholder="0">
+        </details>
 
-    <div id="paneLC">
-      <div class="status-bar" id="statusBarLic" style="display:none;">
-        <div>
-          <span class="counter" id="counterLic">0 de 0</span> licitaciones
+        <div class="pie">
+          <p class="muted">Se guarda solo en este navegador.</p>
+          <button type="button" id="limpiarBtn" class="btn-sec"
+                  onclick="limpiar()">Limpiar todo</button>
         </div>
-        <div>
-          <span id="fetchedAtLic"></span>
-        </div>
-      </div>
-      <div id="resultsLic" class="list">
-        <div class="empty-state">
-          Presiona "Buscar" para consultar licitaciones activas.
-        </div>
-      </div>
-    </div>
+      </form>
+    </details>
 
-    <div id="paneCA" style="display:none;">
-      <div class="status-bar" id="statusBarCA" style="display:none;">
-        <div>
-          <span class="counter" id="counterCA">0 de 0</span> cotizaciones
-        </div>
-        <div>
-          <span id="fetchedAtCA"></span>
-        </div>
+    <p id="conteo" class="conteo" role="status" aria-live="polite"></p>
+    <div id="errorBox" class="error-box" role="alert"></div>
+
+    <div id="resultados" hidden>
+      <div class="tabs" role="group" aria-label="Fuente">
+        <button type="button" class="tab-btn active" id="tabLic" aria-pressed="true"
+                onclick="switchTab('lic')">Licitaciones
+          <span class="tab-badge" id="badgeLic">0</span></button>
+        <button type="button" class="tab-btn" id="tabCA" aria-pressed="false"
+                onclick="switchTab('ca')">Compra \u00c1gil
+          <span class="tab-badge" id="badgeCA">0</span></button>
       </div>
-      <div id="errorBoxCA" class="error-box" style="display:none;"></div>
-      <div class="info-note" id="caNoteLogin" style="display:none;">
-        El detalle requiere iniciar sesi\u00f3n en Mercado P\u00fablico.
+
+      <div class="toolbar">
+        <label for="filterInput" class="sr-only">Filtrar los resultados</label>
+        <input type="text" id="filterInput" class="search-input"
+               placeholder="Filtrar por t\u00edtulo o c\u00f3digo..."
+               oninput="filterList()">
       </div>
-      <div id="resultsCA" class="list">
-        <div class="empty-state">
-          Presiona "Buscar" para consultar Compra \u00c1gil.
-        </div>
+
+      <div id="paneLC">
+        <div class="status-bar"><span id="fetchedAtLic"></span></div>
+        <div id="errorBoxLic" class="error-box" role="alert"></div>
+        <div id="resultsLic" class="list"></div>
+      </div>
+
+      <div id="paneCA" hidden>
+        <div class="status-bar"><span id="fetchedAtCA"></span></div>
+        <div id="errorBoxCA" class="error-box" role="alert"></div>
+        <div class="info-note" id="caNoteLogin" hidden></div>
+        <div id="resultsCA" class="list"></div>
       </div>
     </div>
     <p class="source-note">Fuente: Direcci\u00f3n ChileCompra</p>
@@ -380,94 +489,264 @@ _HTML_BODY = """\
 
 _HTML_SCRIPT = """\
   <script>
+    var CLAVE = 'mapache.intereses';
     var rawLic = [];
     var rawCA = [];
     var activeTab = 'lic';
     var caSearchUrl = '';
+    var turno = 0;
+    var espera = null;
+    var opciones = null;
+    var intereses = leerIntereses();
+
+    function $(id) { return document.getElementById(id); }
+
+    function leerIntereses() {
+      var d = {};
+      try { d = JSON.parse(localStorage.getItem(CLAVE)) || {}; } catch(e) {}
+      function lista(v) {
+        return Array.isArray(v)
+          ? v.filter(function(x) { return typeof x === 'string'; }) : [];
+      }
+      return {
+        rubros: lista(d.rubros), incluir: lista(d.incluir),
+        excluir: lista(d.excluir), regiones: lista(d.regiones),
+        monto_min: Number.isSafeInteger(d.monto_min) && d.monto_min > 0
+          ? d.monto_min : 0
+      };
+    }
+
+    function hayIntereses() {
+      return intereses.rubros.length + intereses.incluir.length > 0;
+    }
+
+    function cambio() {
+      try { localStorage.setItem(CLAVE, JSON.stringify(intereses)); } catch(e) {}
+      renderResumen();
+      clearTimeout(espera);
+      espera = setTimeout(buscar, 250);
+    }
+
+    function limpiar() {
+      intereses = {
+        rubros: [], incluir: [], excluir: [], regiones: [], monto_min: 0
+      };
+      document.querySelectorAll('#interesesForm input').forEach(function(el) {
+        if (el.type === 'checkbox') el.checked = false;
+        else el.value = '';
+      });
+      $('filterInput').value = '';
+      renderChips('incluir');
+      renderChips('excluir');
+      cambio();
+      // El bot\u00f3n queda deshabilitado: el foco vuelve al primer rubro.
+      var primero = document.querySelector('#rubros input');
+      if (primero) primero.focus();
+    }
+
+    function renderResumen() {
+      $('limpiarBtn').disabled = !(hayIntereses() || intereses.excluir.length ||
+        intereses.regiones.length || intereses.monto_min);
+      var partes = intereses.rubros.concat(intereses.incluir);
+      $('resumen').textContent = partes.length
+        ? partes.slice(0, 3).join(', ') +
+          (partes.length > 3 ? ' y ' + (partes.length - 3) + ' m\u00e1s' : '')
+        : 'Sin definir';
+    }
+
+    function renderOpciones(id, nombres, campo) {
+      var el = $(id);
+      el.textContent = '';
+      nombres.forEach(function(nombre) {
+        var label = document.createElement('label');
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = intereses[campo].indexOf(nombre) >= 0;
+        input.onchange = function() {
+          intereses[campo] = intereses[campo].filter(function(x) {
+            return x !== nombre;
+          });
+          if (input.checked) intereses[campo].push(nombre);
+          cambio();
+        };
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(nombre));
+        el.appendChild(label);
+      });
+    }
+
+    function renderChips(campo) {
+      var ul = $(campo + 'Lista');
+      ul.textContent = '';
+      intereses[campo].forEach(function(palabra) {
+        var li = document.createElement('li');
+        var btn = document.createElement('button');
+        li.textContent = palabra;
+        btn.type = 'button';
+        btn.textContent = '\u00d7';
+        btn.setAttribute('aria-label', 'Quitar ' + palabra);
+        btn.onclick = function() {
+          intereses[campo] = intereses[campo].filter(function(x) {
+            return x !== palabra;
+          });
+          renderChips(campo);
+          $(campo + 'Input').focus();
+          cambio();
+        };
+        li.appendChild(btn);
+        ul.appendChild(li);
+      });
+    }
+
+    function agregar(campo) {
+      var input = $(campo + 'Input');
+      var antes = intereses[campo].length;
+      input.value.split(',').forEach(function(p) {
+        p = p.trim().toLowerCase();
+        if (p && intereses[campo].indexOf(p) < 0 && intereses[campo].length < 50) {
+          intereses[campo].push(p);
+        }
+      });
+      input.value = '';
+      input.focus();
+      if (intereses[campo].length !== antes) {
+        renderChips(campo);
+        cambio();
+      }
+    }
+
+    function mostrarError(id, texto) {
+      $(id).textContent = texto || '';
+      $(id).style.display = texto ? 'block' : 'none';
+    }
+
+    async function pedir(url, init) {
+      var resp;
+      try {
+        resp = await fetch(url, init);
+      } catch(e) {
+        throw new Error('No hay conexi\u00f3n con Mapache. Intenta de nuevo.');
+      }
+      if (!resp.ok) {
+        var data = await resp.json().catch(function() { return {}; });
+        throw new Error(typeof data.detail === 'string'
+          ? data.detail : 'Error HTTP ' + resp.status);
+      }
+      return resp.json();
+    }
+
+    async function cargarOpciones() {
+      opciones = await pedir('/api/opciones');
+      // Descarta lo guardado que ya no existe.
+      intereses.rubros = intereses.rubros.filter(function(r) {
+        return opciones.rubros.indexOf(r) >= 0;
+      });
+      renderOpciones('rubros', opciones.rubros, 'rubros');
+      var regiones = opciones.regiones.slice();
+      intereses.regiones.forEach(function(r) {
+        if (regiones.indexOf(r) < 0) regiones.push(r);
+      });
+      renderOpciones('regiones', regiones, 'regiones');
+      renderResumen();
+    }
+
+    async function buscar() {
+      clearTimeout(espera);
+      var mio = ++turno;  // solo se muestra la respuesta m\u00e1s reciente
+      var btn = $('searchBtn');
+      btn.disabled = true;
+      try {
+        if (!opciones) {
+          $('conteo').textContent = 'Cargando oportunidades...';
+          await cargarOpciones();
+        }
+        if (!hayIntereses()) {
+          if (mio !== turno) return;
+          mostrarError('errorBox', '');
+          $('resultados').hidden = true;
+          $('conteo').textContent =
+            'Elige un rubro o agrega una palabra para ver oportunidades.';
+          return;
+        }
+        var data = await pedir('/api/search', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(intereses)
+        });
+        if (mio !== turno) return;
+        mostrarError('errorBox', '');
+        mostrarResultados(data);
+      } catch(err) {
+        if (mio !== turno) return;
+        $('resultados').hidden = true;
+        $('conteo').textContent = '';
+        mostrarError('errorBox', err.message || 'Error al buscar.');
+      } finally {
+        if (mio === turno) btn.disabled = false;
+      }
+    }
+
+    function mostrarResultados(data) {
+      var lic = data.licitaciones;
+      var ca = data.compra_agil;
+      rawLic = lic.items;
+      rawCA = ca.items;
+      caSearchUrl = ca.search_url || '';
+      $('resultados').hidden = false;
+      $('conteo').textContent = lic.matched + ' de ' + lic.total +
+        ' licitaciones y ' + ca.matched + ' de ' + ca.total +
+        ' Compras \u00c1giles coinciden con tus intereses.';
+      $('badgeLic').textContent = lic.matched;
+      $('badgeCA').textContent = ca.matched;
+      $('fetchedAtLic').textContent =
+        lic.fetched_at ? 'Actualizado: ' + lic.fetched_at : '';
+      $('fetchedAtCA').textContent =
+        ca.fetched_at ? 'Actualizado: ' + ca.fetched_at : '';
+      mostrarError('errorBoxLic', lic.error);
+      mostrarError('errorBoxCA', ca.error);
+
+      var nota = $('caNoteLogin');
+      nota.hidden = rawCA.length === 0;
+      nota.innerHTML =
+        'Cada t\u00edtulo abre la ficha p\u00fablica; para cotizar se requiere ' +
+        'iniciar sesi\u00f3n en Mercado P\u00fablico.' + (caSearchUrl
+          ? ' <a href="' + escapeHtml(caSearchUrl) +
+            '" target="_blank" rel="noopener noreferrer">' +
+            'Abrir buscador de Compra \u00c1gil \u2197</a>' : '');
+      filterList();
+    }
 
     function switchTab(tab) {
       activeTab = tab;
-      document.getElementById('tabLic').classList.toggle('active', tab==='lic');
-      document.getElementById('tabCA').classList.toggle('active', tab==='ca');
-      document.getElementById('paneLC').style.display = tab==='lic' ? '' : 'none';
-      document.getElementById('paneCA').style.display = tab==='ca' ? '' : 'none';
-      document.getElementById('filterInput').placeholder = tab==='ca'
+      ['lic', 'ca'].forEach(function(t) {
+        var btn = $(t === 'lic' ? 'tabLic' : 'tabCA');
+        btn.classList.toggle('active', t === tab);
+        btn.setAttribute('aria-pressed', String(t === tab));
+        $(t === 'lic' ? 'paneLC' : 'paneCA').hidden = t !== tab;
+      });
+      $('filterInput').placeholder = tab === 'ca'
         ? 'Filtrar por t\u00edtulo, c\u00f3digo, organismo o regi\u00f3n...'
         : 'Filtrar por t\u00edtulo o c\u00f3digo...';
       filterList();
     }
 
-    async function doSearch() {
-      var btn = document.getElementById('searchBtn');
-      var btnText = document.getElementById('btnText');
-      var errorBox = document.getElementById('errorBox');
-      var toolbar = document.getElementById('toolbar');
-      btn.disabled = true;
-      btnText.textContent = 'Buscando...';
-      errorBox.style.display = 'none';
-      try {
-        var resp = await fetch('/api/search', {method: 'POST'});
-        if (!resp.ok) {
-          var errData = await resp.json().catch(function(){return {};});
-          throw new Error(errData.detail || 'Error HTTP ' + resp.status);
-        }
-        var data = await resp.json();
-        document.getElementById('tabBar').style.display = '';
-        toolbar.style.display = 'flex';
-
-        var lic = data.licitaciones || {};
-        rawLic = lic.items || [];
-        document.getElementById('statusBarLic').style.display = 'flex';
-        document.getElementById('counterLic').textContent =
-          (lic.matched||0) + ' de ' + (lic.total||0);
-        document.getElementById('fetchedAtLic').textContent =
-          lic.fetched_at ? 'Actualizado: ' + lic.fetched_at : '';
-
-        if (lic.error) {
-          errorBox.textContent = 'Licitaciones: ' + lic.error;
-          errorBox.style.display = 'block';
-        }
-
-        var ca = data.compra_agil || {};
-        rawCA = ca.items || [];
-        caSearchUrl = ca.search_url || '';
-        document.getElementById('statusBarCA').style.display = 'flex';
-        document.getElementById('counterCA').textContent =
-          (ca.matched||0) + ' de ' + (ca.total||0);
-        document.getElementById('fetchedAtCA').textContent =
-          ca.fetched_at ? 'Actualizado: ' + ca.fetched_at : '';
-
-        var errBoxCA = document.getElementById('errorBoxCA');
-        if (ca.error) {
-          errBoxCA.textContent = 'Compra \u00c1gil: ' + ca.error;
-          errBoxCA.style.display = 'block';
-        } else { errBoxCA.style.display = 'none'; }
-
-        var caNoteLogin = document.getElementById('caNoteLogin');
-        if (rawCA.length > 0) {
-          var noteHtml =
-            'Cada t\u00edtulo abre la ficha p\u00fablica; para cotizar se requiere ' +
-            'iniciar sesi\u00f3n en Mercado P\u00fablico.';
-          if (caSearchUrl) {
-            noteHtml += ' <a href="' + escapeHtml(caSearchUrl) +
-              '" target="_blank" rel="noopener noreferrer"' +
-              ' style="color:var(--primary);margin-left:6px;font-weight:600;">' +
-              'Abrir buscador de Compra \u00c1gil \u2197</a>';
-          }
-          caNoteLogin.innerHTML = noteHtml;
-          caNoteLogin.style.display = 'block';
-        } else {
-          caNoteLogin.style.display = 'none';
-        }
-
-        filterList();
-      } catch(err) {
-        errorBox.textContent = err.message || 'Error al buscar.';
-        errorBox.style.display = 'block';
-      } finally {
-        btn.disabled = false;
-        btnText.textContent = 'Buscar';
-      }
+    function iniciar() {
+      ['incluir', 'excluir'].forEach(function(campo) {
+        renderChips(campo);
+        $(campo + 'Input').onkeydown = function(ev) {
+          if (ev.key === 'Enter') { ev.preventDefault(); agregar(campo); }
+        };
+      });
+      $('montoInput').value = intereses.monto_min || '';
+      $('montoInput').oninput = function() {
+        var n = Math.floor(Number(this.value));
+        intereses.monto_min = Number.isSafeInteger(n) && n > 0 ? n : 0;
+        cambio();
+      };
+      $('soloCA').open = intereses.regiones.length > 0 || intereses.monto_min > 0;
+      $('intereses').open = !hayIntereses();
+      renderResumen();
+      buscar();
     }
 
     function filterList() {
@@ -585,6 +864,8 @@ _HTML_SCRIPT = """\
         prompt('Copia el texto:', text);
       }
     }
+
+    iniciar();
   </script>
 </body>
 </html>"""
@@ -631,9 +912,9 @@ def _catalogos() -> dict[str, Catalogo]:
 
 
 def _resultado(
-    cat: Catalogo, include: list[str], exclude: list[str], now_dt: datetime
+    cat: Catalogo, coincide: Callable[[ItemGuardado], bool], now_dt: datetime
 ) -> dict[str, Any]:
-    """Filtra un catálogo por palabras clave y lo formatea para la página."""
+    """Filtra un catálogo con ``coincide`` y lo formatea para la página."""
     total = 0
     items = []
     for it in cat.items:
@@ -641,7 +922,7 @@ def _resultado(
         if info["is_closed"]:  # cerró mientras estaba en caché
             continue
         total += 1
-        if matches(it.nombre, include, exclude):
+        if coincide(it):
             items.append(
                 {
                     "code": it.code,
@@ -662,12 +943,18 @@ def _resultado(
     }
 
 
-@app.post("/api/search")
-def search() -> dict[str, Any]:
-    """Busca en la base las licitaciones y Compras Ágiles abiertas del perfil."""
-    cfg = load_config(require_secrets=False)  # también carga .env (DATABASE_URL)
+def _leer_config() -> AppConfig:
+    """Configuración vigente; también carga .env (``DATABASE_URL``)."""
     try:
-        datos = _catalogos()
+        return load_config(require_secrets=False)
+    except ConfigError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
+
+
+def _leer_catalogos() -> dict[str, Catalogo]:
+    """``_catalogos`` con un error legible y sin credenciales."""
+    try:
+        return _catalogos()
     except Exception as exc:  # noqa: BLE001
         # Solo el tipo: el texto del error puede incluir la URL con la contraseña.
         logger.error("Error al leer la base de datos: %s", type(exc).__name__)
@@ -676,15 +963,59 @@ def search() -> dict[str, Any]:
             detail="No se pudo leer la base de datos. Intenta de nuevo.",
         ) from None
 
-    now_dt = _ahora()
-    ca = cfg.compra_agil
+
+def _coincide(
+    intereses: Intereses, listas: list[tuple[list[str], list[str]]]
+) -> Callable[[ItemGuardado], bool]:
+    """Filtro por nombre: algún rubro o palabra propia, y ninguna excluida.
+
+    Cada rubro aplica sus propias exclusiones; las del usuario valen para todo.
+    """
+    excluir = [p for p in intereses.excluir if normalize(p)]
+    incluir = [p for p in intereses.incluir if normalize(p)]
+    grupos = [(inc, exc + excluir) for inc, exc in [*listas, (incluir, [])]]
+    return lambda it: any(matches(it.nombre, inc, exc) for inc, exc in grupos)
+
+
+@app.get("/api/opciones")
+def opciones() -> dict[str, list[str]]:
+    """Rubros sugeridos y regiones presentes en las Compras Ágiles abiertas."""
+    cfg = _leer_config()
+    items = _leer_catalogos()["compra_agil"].items
     return {
-        "licitaciones": _resultado(
-            datos["licitacion"], cfg.include, cfg.exclude, now_dt
-        ),
+        "rubros": [p.nombre for p in cfg.perfiles],
+        "regiones": sorted({it.region for it in items if it.region}),
+    }
+
+
+@app.post("/api/search")
+def search(intereses: Intereses | None = None) -> dict[str, Any]:
+    """Busca lo abierto que coincide con ``intereses`` (sin ellos, el principal)."""
+    cfg = _leer_config()
+    datos = _leer_catalogos()
+    if intereses is None:
+        intereses = Intereses(rubros=[cfg.perfiles[0].nombre])
+    # Un rubro guardado en el navegador que ya no existe se ignora.
+    rubros = [p for p in cfg.perfiles if p.nombre in intereses.rubros]
+    en_licitaciones = _coincide(intereses, [(p.include, p.exclude) for p in rubros])
+    en_compra_agil = _coincide(
+        intereses, [(p.ca_include, p.ca_exclude) for p in rubros]
+    )
+
+    def compra_agil_de_interes(it: ItemGuardado) -> bool:
+        # Sin región o monto informados se conserva: mejor mostrar que perder.
+        if intereses.regiones and it.region and it.region not in intereses.regiones:
+            return False
+        if it.monto_clp is not None and it.monto_clp < intereses.monto_min:
+            return False
+        return en_compra_agil(it)
+
+    now_dt = _ahora()
+    return {
+        "licitaciones": _resultado(datos["licitacion"], en_licitaciones, now_dt),
         "compra_agil": {
-            **_resultado(datos["compra_agil"], ca.include, ca.exclude, now_dt),
-            "search_url": ca.search_url,
+            **_resultado(datos["compra_agil"], compra_agil_de_interes, now_dt),
+            "search_url": cfg.compra_agil.search_url,
         },
     }
 

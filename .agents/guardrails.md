@@ -22,6 +22,8 @@ Fuente: https://www.chilecompra.gob.cl/api/ (revisado 2026-12-11).
 - Descargas masivas: preferir 22:00–07:00 (hora Chile).
 - Toda salida al usuario cita "Fuente: Dirección ChileCompra" (`notifier.ATRIBUCION`,
   pie de la web).
+- ChileCompra sugiere usar la API para avisos a "tu equipo, clientes y usuarios": la ingesta
+  central con un ticket es el diseño. No pedir tickets a los usuarios (revisado 2026-12-12).
 - Uso comercial no regulado explícitamente; la API puede cambiar o terminar sin aviso.
 
 ## Cuándo detenerse y preguntar

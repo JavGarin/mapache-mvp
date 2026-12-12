@@ -41,6 +41,21 @@
 - [x] **D1 Organismo, región y monto en la web**: columnas en `items` (migración
   `20261212000000`, aplicar antes de fusionar), línea en cada tarjeta y en el filtro.
 
+### Bloque E — Perfiles por rubro
+- [x] **E1 Perfiles por rubro**: `perfiles` en `config.yaml`. Desde F2 son los rubros
+  sugeridos de "Mis intereses". Telegram usa solo el principal (listas raíz).
+- E2 (avisos por perfil) pasa a la fase 5 del piloto.
+
+### Bloque F — Piloto con 10 usuarios (requisitos y diseño en `piloto.md`)
+Por fases: no empezar una sin aprobar la anterior.
+- [x] **F1 Requisitos y diseño**: aprobado el 2026-12-12.
+- [x] **F2 Mis intereses**: rubros, palabras, región y monto, conteo inmediato y "Limpiar
+  todo". Probado por el usuario el 2026-12-12.
+- [ ] **F3 Cuentas**: Google o código por correo, intereses por usuario, opiniones, eventos.
+- [ ] **F4 Publicación**: hosting, HTTPS y corridas puntuales.
+- [ ] **F5 Avisos por usuario**: correo, con la tabla `notifications`.
+- [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas.
+
 ### Backlog
 - Consultas `q` en API v2.
 - Detalle masivo de cotizaciones.

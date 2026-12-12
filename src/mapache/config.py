@@ -9,7 +9,7 @@ Uso típico::
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -37,6 +37,17 @@ class CompraAgilConfig:
 
 
 @dataclass(frozen=True)
+class Perfil:
+    """Rubro con sus palabras clave para cada fuente."""
+
+    nombre: str
+    include: list[str]
+    exclude: list[str]
+    ca_include: list[str]
+    ca_exclude: list[str]
+
+
+@dataclass(frozen=True)
 class AppConfig:
     """Configuración completa de la aplicación."""
 
@@ -47,6 +58,8 @@ class AppConfig:
     telegram_token: str
     telegram_chat_id: str
     compra_agil: CompraAgilConfig
+    # El primero es el principal (listas raíz), el único que usa Telegram.
+    perfiles: list[Perfil] = field(default_factory=list)
 
 
 def load_dotenv(env_path: Path = _DEFAULT_ENV) -> None:
@@ -120,6 +133,7 @@ def load_config(
         telegram_token=secrets["TELEGRAM_TOKEN"],
         telegram_chat_id=secrets["TELEGRAM_CHAT_ID"],
         compra_agil=compra_agil_cfg,
+        perfiles=_load_perfiles(raw, compra_agil_cfg),
     )
 
 
@@ -139,14 +153,68 @@ def _load_yaml(path: Path) -> dict:
     except yaml.YAMLError as exc:
         raise ConfigError(f"Error al parsear {path}: {exc}") from exc
 
-    for field in ("max_per_run", "include", "exclude"):
-        if field not in data:
+    for campo in ("max_per_run", "include", "exclude"):
+        if campo not in data:
             raise ConfigError(
-                f"Campo '{field}' ausente en {path}. "
+                f"Campo '{campo}' ausente en {path}. "
                 "Revisa config.yaml del repositorio."
             )
 
     return data
+
+
+def _load_perfiles(raw: dict, ca: CompraAgilConfig) -> list[Perfil]:
+    """Perfil principal (listas raíz) seguido de los de ``perfiles``."""
+    principal = Perfil(
+        nombre=str(raw.get("nombre_perfil") or "Principal"),
+        include=raw["include"],
+        exclude=raw["exclude"],
+        ca_include=ca.include,
+        ca_exclude=ca.exclude,
+    )
+    adicionales = raw.get("perfiles") or []
+    if not isinstance(adicionales, list):
+        raise ConfigError("'perfiles' debe ser una lista en config.yaml.")
+
+    perfiles = [principal]
+    for datos in adicionales:
+        perfil = _parse_perfil(datos)
+        if perfil.nombre in {p.nombre for p in perfiles}:
+            raise ConfigError(f"Perfil repetido en config.yaml: '{perfil.nombre}'.")
+        perfiles.append(perfil)
+    return perfiles
+
+
+def _parse_perfil(datos: object) -> Perfil:
+    """Valida un perfil; sin ``compra_agil`` usa las mismas listas en ambas fuentes."""
+    nombre = datos.get("nombre") if isinstance(datos, dict) else None
+    if not isinstance(nombre, str) or not nombre.strip():
+        raise ConfigError("Cada perfil de config.yaml necesita un 'nombre'.")
+    ca = datos.get("compra_agil") or {}
+    if not isinstance(ca, dict):
+        raise ConfigError(
+            f"Perfil '{nombre}': 'compra_agil' debe tener 'include' y 'exclude'."
+        )
+
+    include = _frases(datos, "include", nombre)
+    exclude = _frases(datos, "exclude", nombre)
+    if not include:
+        raise ConfigError(f"Perfil '{nombre}': 'include' no puede estar vacío.")
+    return Perfil(
+        nombre=nombre.strip(),
+        include=include,
+        exclude=exclude,
+        ca_include=_frases(ca, "include", nombre) if "include" in ca else include,
+        ca_exclude=_frases(ca, "exclude", nombre) if "exclude" in ca else exclude,
+    )
+
+
+def _frases(datos: dict, campo: str, nombre: str) -> list[str]:
+    """Lista de frases de un campo opcional; un texto suelto es un error."""
+    valor = datos.get(campo) or []
+    if not isinstance(valor, list) or not all(isinstance(f, str) for f in valor):
+        raise ConfigError(f"Perfil '{nombre}': '{campo}' debe ser una lista de textos.")
+    return valor
 
 
 def _load_secrets(require_secrets: bool) -> dict[str, str]:

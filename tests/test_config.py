@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from mapache.config import AppConfig, ConfigError, load_config, load_dotenv
+from mapache.config import AppConfig, ConfigError, Perfil, load_config, load_dotenv
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -239,3 +239,70 @@ def test_config_carga_secretos_desde_dotenv(tmp_path, monkeypatch):
     assert cfg.mp_ticket == "ticket-desde-dotenv"
     assert cfg.telegram_token == "token-desde-dotenv"
     assert cfg.telegram_chat_id == "-100999888"
+
+
+# ---------------------------------------------------------------------------
+# Perfiles por rubro (E1)
+# ---------------------------------------------------------------------------
+
+
+def _perfiles(tmp_path, extra=""):
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(VALID_YAML + extra, encoding="utf-8")
+    return load_config(cfg_file, require_secrets=False).perfiles
+
+
+def test_perfil_principal_sale_de_las_listas_raiz(tmp_path):
+    """Un config.yaml sin perfiles sigue valiendo: solo existe el principal."""
+    extra = "compra_agil:\n  include: [sitio web]\n  exclude: [toner]\n"
+    assert _perfiles(tmp_path, extra) == [
+        Perfil(
+            nombre="Principal",
+            include=["desarrollo web", "consultoria ti"],
+            exclude=["insumos computacionales"],
+            ca_include=["sitio web"],
+            ca_exclude=["toner"],
+        )
+    ]
+
+
+def test_perfiles_adicionales_van_despues_del_principal(tmp_path):
+    extra = """\
+nombre_perfil: Informática
+perfiles:
+  - nombre: Aseo
+    include: [servicio de aseo]
+  - nombre: Obras
+    include: [construccion]
+    exclude: [insumos]
+    compra_agil:
+      include: [reparacion]
+      exclude: [vehiculo]
+"""
+    principal, aseo, obras = _perfiles(tmp_path, extra)
+    assert principal.nombre == "Informática"
+    # Sin compra_agil propio, usa las mismas listas en ambas fuentes.
+    assert aseo == Perfil("Aseo", ["servicio de aseo"], [], ["servicio de aseo"], [])
+    assert obras == Perfil(
+        "Obras", ["construccion"], ["insumos"], ["reparacion"], ["vehiculo"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "mensaje"),
+    [
+        ("perfiles: aseo\n", "perfiles"),
+        ("perfiles:\n  - include: [aseo]\n", "nombre"),
+        ("perfiles:\n  - nombre: Aseo\n", "include"),
+        ("perfiles:\n  - {nombre: Aseo, include: aseo}\n", "include"),
+        ("perfiles:\n  - {nombre: Aseo, include: [1]}\n", "include"),
+        (
+            "perfiles:\n  - {nombre: Aseo, include: [a], compra_agil: x}\n",
+            "compra_agil",
+        ),
+        ("perfiles:\n  - {nombre: Principal, include: [aseo]}\n", "repetido"),
+    ],
+)
+def test_perfil_invalido_falla_con_mensaje_claro(tmp_path, extra, mensaje):
+    with pytest.raises(ConfigError, match=mensaje):
+        _perfiles(tmp_path, extra)

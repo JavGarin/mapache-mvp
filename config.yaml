@@ -1,4 +1,115 @@
 max_per_run: 0
+
+# Perfil principal: las listas de abajo. Es el único que avisa por Telegram.
+nombre_perfil: Informática
+
+# Rubros sugeridos en "Mis intereses" (web), además del principal. Sin `compra_agil`,
+# un rubro usa las mismas listas en Licitaciones y Compra Ágil. Palabras en singular y
+# sin tildes; ajustadas con nombres reales (tests/test_rubros.py).
+perfiles:
+  - nombre: Aseo y limpieza
+    include:
+      [
+        aseo, limpieza, sanitizacion, desratizacion, control de plagas, fumigacion
+      ]
+    exclude:
+      [
+        articulo de aseo, articulo de limpieza, material de aseo, material de limpieza,
+        insumo, producto de aseo, producto de limpieza, util de aseo, elemento de aseo,
+        aseo y ornato, equipo para limpieza
+      ]
+  - nombre: Construcción y obras
+    include:
+      [
+        construccion, obra civil, obra de habilitacion, reparacion de techumbre,
+        reparacion de cubierta, remodelacion, ampliacion, pavimentacion, conservacion,
+        mejoramiento
+      ]
+    exclude:
+      [
+        material de construccion, materiales, adquisicion, ampliacion de plazo, software
+      ]
+  - nombre: Alimentación y eventos
+    include:
+      [
+        alimentacion, coffee break, coffe break, coffee, colacion, banqueteria,
+        catering, almuerzo, produccion de evento, servicio de evento, coctel
+      ]
+    exclude:
+      [
+        equipo de alimentacion, alimentacion electrica, alimentacion animal, bomba
+      ]
+  - nombre: Transporte
+    include:
+      [
+        servicio de transporte, transporte escolar, transporte de pasajeros, transporte
+        terrestre, servicio de traslado, traslado de pasajeros, arriendo de bus,
+        arriendo de vehiculo, arriendo de camioneta, flete
+      ]
+    exclude: [residuo, subsecretaria de transporte]
+  - nombre: Capacitación
+    include:
+      [
+        capacitacion, curso, seminario, diplomado, relatoria, servicio de taller
+      ]
+    exclude:
+      [
+        coffee, coffe, catering, alimentacion, material, insumo, sala de capacitacion
+      ]
+  - nombre: Salud
+    include:
+      [
+        insumo medico, insumo clinico, medicamento, farmaco, dispositivo medico, equipo
+        medico, equipamiento medico, insumo dental, insumo odontologico, reactivo,
+        protesis, examen de laboratorio
+      ]
+    exclude: [veterinario, servicio de traslado, servicio de transporte]
+  - nombre: Ferretería y materiales
+    include:
+      [
+        ferreteria, material de construccion, material electrico, herramienta, material
+        de gasfiteria, pintura
+      ]
+    exclude:
+      [
+        herramienta digital, herramienta de ofimatica, capacitacion, software, servicio
+        de pintura, servicio de traslado
+      ]
+  - nombre: Oficina y computación
+    include:
+      [
+        articulo de oficina, material de oficina, insumo de oficina, material de
+        escritorio, libreria, resma, toner, tinta, computador, notebook, impresora,
+        insumo computacional, mobiliario
+      ]
+    exclude: [mobiliario urbano]
+  - nombre: Diseño e imprenta
+    include:
+      [
+        imprenta, impresion, diseno grafico, publicidad, letrero, senaletica, pendon,
+        material grafico, audiovisual, lienzo
+      ]
+    exclude: [impresion 3d, vereda]
+  - nombre: Seguridad
+    include:
+      [
+        servicio de seguridad, guardia, vigilancia, camara de seguridad, camara de
+        vigilancia, televigilancia, cctv, alarma
+      ]
+    exclude: [vigilancia epidemiologica, alimento]
+  - nombre: Áreas verdes
+    include:
+      [
+        area verde, jardineria, paisajismo, desmalezado, poda, riego, corte de pasto
+      ]
+    exclude: [uniforme]
+  - nombre: Climatización y ascensores
+    include:
+      [
+        climatizacion, aire acondicionado, aires acondicionados, calefaccion, caldera,
+        ascensor
+      ]
+
 include:
   - software
   - sistema informatico
