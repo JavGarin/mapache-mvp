@@ -21,7 +21,7 @@ con el enlace a la ejecución. Un fallo solo de Compra Ágil (API) queda como ad
 `POST /api/search` lee la tabla `items` (Supabase con `DATABASE_URL`; si no, `state.db`).
 Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 1. **Licitaciones**: abiertas y presentes en el último listado sincronizado; filtro `include`/`exclude`; enlace a `DetailsAcquisition.aspx`.
-2. **Compra Ágil**: abiertas; filtro `compra_agil.include`/`exclude`; título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
+2. **Compra Ágil**: abiertas; filtro `compra_agil.include`/`exclude`; línea "organismo · región · $monto" si está guardada (el filtro de texto también la usa); título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
 3. "Actualizado" = última sincronización del bot (hasta 12 h). Caché en memoria de 300 s.
 4. Pie de página "Fuente: Dirección ChileCompra".
 

@@ -6,8 +6,9 @@ marcador de parámetros (``?`` en SQLite, ``%s`` en psycopg).
 Tablas (en Postgres las crea ``supabase/migrations``; en SQLite, ``open_db``):
 
 - ``sent(code, sent_at)``: licitaciones ya notificadas (deduplicación).
-- ``items(source, code, nombre, cierre, url, first_seen_at, last_seen_at)``:
-  catálogo completo ingerido, una fila por (fuente, código). ``cierre`` en UTC.
+- ``items(source, code, nombre, cierre, url, first_seen_at, last_seen_at,
+  organismo, region, monto_clp)``: catálogo completo ingerido, una fila por
+  (fuente, código). ``cierre`` en UTC. Los tres últimos, solo en Compra Ágil.
 - ``sync_state(source, watermark, updated_at)``: marca de agua por fuente.
 """
 
@@ -22,7 +23,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mapache.client import Licitacion
-from mapache.compra_agil import CompraAgil, ficha_url
+from mapache.compra_agil import CompraAgil, ficha_url, linea_datos
 
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
 
@@ -39,6 +40,9 @@ _SQLITE_DDL = (
         url            TEXT,
         first_seen_at  TEXT NOT NULL,
         last_seen_at   TEXT NOT NULL,
+        organismo      TEXT,
+        region         TEXT,
+        monto_clp      INTEGER,
         PRIMARY KEY (source, code)
     )""",
     """CREATE TABLE IF NOT EXISTS sync_state (
@@ -47,6 +51,13 @@ _SQLITE_DDL = (
         updated_at  TEXT NOT NULL
     )""",
 )
+
+# Columnas añadidas a ``items`` después de crearla: bases locales anteriores.
+_SQLITE_COLUMNAS_NUEVAS = {
+    "organismo": "TEXT",
+    "region": "TEXT",
+    "monto_clp": "INTEGER",
+}
 
 # Conexión DB-API: sqlite3.Connection o psycopg.Connection.
 Conn = Any
@@ -64,6 +75,10 @@ def open_db(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     for ddl in _SQLITE_DDL:
         conn.execute(ddl)
+    existentes = {fila[1] for fila in conn.execute("PRAGMA table_info(items)")}
+    for columna, tipo in _SQLITE_COLUMNAS_NUEVAS.items():
+        if columna not in existentes:
+            conn.execute(f"ALTER TABLE items ADD COLUMN {columna} {tipo}")
     conn.commit()
     return conn
 
@@ -143,11 +158,14 @@ def _upsert_items(conn: Conn, rows: list[tuple]) -> None:
     query = _sql(
         conn,
         "INSERT INTO items "
-        "(source, code, nombre, cierre, url, first_seen_at, last_seen_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "(source, code, nombre, cierre, url, first_seen_at, last_seen_at, "
+        "organismo, region, monto_clp) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (source, code) DO UPDATE SET "
         "nombre = excluded.nombre, cierre = excluded.cierre, "
-        "url = excluded.url, last_seen_at = excluded.last_seen_at",
+        "url = excluded.url, last_seen_at = excluded.last_seen_at, "
+        "organismo = excluded.organismo, region = excluded.region, "
+        "monto_clp = excluded.monto_clp",
     )
     with closing(conn.cursor()) as cur:
         cur.executemany(query, rows)
@@ -171,6 +189,9 @@ def upsert_licitaciones(conn: Conn, lics: list[Licitacion], now: str) -> None:
                 lic.url,
                 now,
                 now,
+                None,
+                None,
+                None,
             )
             for lic in lics
         ],
@@ -190,6 +211,9 @@ def upsert_compras_agiles(conn: Conn, items: list[CompraAgil], now: str) -> None
                 ficha_url(ca.codigo),
                 now,
                 now,
+                ca.organismo or None,
+                ca.region or None,
+                ca.monto_clp or None,
             )
             for ca in items
         ],
@@ -204,6 +228,7 @@ class ItemGuardado:
     nombre: str
     cierre: datetime | None
     url: str
+    datos: str = ""  # "organismo · región · $monto"; vacío si no hay
 
 
 @dataclass(frozen=True)
@@ -232,7 +257,7 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
         _sql(conn, "SELECT MAX(last_seen_at) FROM items WHERE source = ?"), (source,)
     ).fetchone()
     query = (
-        "SELECT code, nombre, cierre, url FROM items "
+        "SELECT code, nombre, cierre, url, organismo, region, monto_clp FROM items "
         "WHERE source = ? AND (cierre IS NULL OR cierre > ?)"
     )
     params = [source, now]
@@ -243,8 +268,10 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
     rows = conn.execute(_sql(conn, query), tuple(params)).fetchall()
     return Catalogo(
         items=[
-            ItemGuardado(code, nombre, _a_datetime(cierre), url or "")
-            for code, nombre, cierre, url in rows
+            ItemGuardado(
+                code, nombre, _a_datetime(cierre), url or "", linea_datos(*datos)
+            )
+            for code, nombre, cierre, url, *datos in rows
         ],
         actualizado=_a_datetime(ultimo),
     )

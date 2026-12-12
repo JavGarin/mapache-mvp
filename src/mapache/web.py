@@ -266,6 +266,7 @@ _HTML_STYLE = """
       font-size: 1rem; font-weight: 600; color: var(--text);
       word-break: break-word;
     }
+    .card-datos { font-size: 0.9rem; word-break: break-word; }
     .card-meta {
       display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
       font-size: 0.825rem; color: var(--text-muted);
@@ -390,6 +391,9 @@ _HTML_SCRIPT = """\
       document.getElementById('tabCA').classList.toggle('active', tab==='ca');
       document.getElementById('paneLC').style.display = tab==='lic' ? '' : 'none';
       document.getElementById('paneCA').style.display = tab==='ca' ? '' : 'none';
+      document.getElementById('filterInput').placeholder = tab==='ca'
+        ? 'Filtrar por t\u00edtulo, c\u00f3digo, organismo o regi\u00f3n...'
+        : 'Filtrar por t\u00edtulo o c\u00f3digo...';
       filterList();
     }
 
@@ -520,6 +524,7 @@ _HTML_SCRIPT = """\
       var filtered = rawCA.filter(function(it) {
         if (!q) return true;
         return (it.nombre||'').toLowerCase().includes(q) ||
+               (it.datos||'').toLowerCase().includes(q) ||
                (it.code||'').toLowerCase().includes(q);
       });
       var el = document.getElementById('resultsCA');
@@ -538,7 +543,9 @@ _HTML_SCRIPT = """\
             '" target="_blank" rel="noopener noreferrer" class="card-title">' +
             escapeHtml(it.nombre) + '</a>'
           : '<span class="card-title-plain">' + escapeHtml(it.nombre) + '</span>';
-        return '<div class="card ' + uc + '">' + titleEl +
+        var datosEl = it.datos
+          ? '<div class="card-datos">' + escapeHtml(it.datos) + '</div>' : '';
+        return '<div class="card ' + uc + '">' + titleEl + datosEl +
           '<div class="card-meta">' +
           '<span><strong>C\u00f3digo:</strong> ' + escapeHtml(it.code) + '</span>'+
           '<span><strong>Cierre:</strong> ' + escapeHtml(it.cierre_fmt) + '</span>' +
@@ -640,6 +647,7 @@ def _resultado(
                     "code": it.code,
                     "nombre": it.nombre,
                     "url": it.url,
+                    "datos": it.datos,
                     "cierre_fmt": info["cierre_fmt"],
                     "relative": info["relative"],
                     "is_urgent": info["is_urgent"],
