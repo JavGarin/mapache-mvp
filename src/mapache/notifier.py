@@ -6,11 +6,11 @@ para dry-run y pruebas locales.
 
 Funciones de construcción de mensajes:
 
-- ``format_message``: formatea una sola licitación como "Nombre\\nURL".
+- ``format_message``: formatea un aviso: nombre, datos (si hay) y URL.
 - ``build_messages_with_lics``: parte una lista de licitaciones en bloques de
   ≤ ``MAX_MSG_CHARS`` caracteres sin cortar una licitación a la mitad.  Cada
   bloque lleva un encabezado "Mapache: N <etiqueta> (i/total mensajes)". Sirve
-  para licitaciones y Compras Ágiles (``Aviso``: ``nombre`` y ``url``). Devuelve
+  para licitaciones y Compras Ágiles (``Aviso``). Devuelve
   ``(texto, avisos)`` por mensaje para marcar en DB solo los enviados con éxito.
 """
 
@@ -34,6 +34,9 @@ class Aviso(Protocol):
     @property
     def url(self) -> str: ...
 
+    @property
+    def datos(self) -> str: ...
+
 
 DEFAULT_TELEGRAM_TIMEOUT = 10  # segundos
 MAX_MSG_CHARS = 3800  # límite de caracteres por mensaje de Telegram (margen < 4096)
@@ -56,8 +59,9 @@ class Notifier(Protocol):
 
 
 def format_message(licitacion: Aviso) -> str:
-    """Formatea la licitación según la especificación: {Nombre}\\n{URL}."""
-    return f"{licitacion.nombre}\n{licitacion.url}"
+    """Formatea el aviso: nombre, línea de datos (si hay) y URL."""
+    partes = (licitacion.nombre, licitacion.datos, licitacion.url)
+    return "\n".join(p for p in partes if p)
 
 
 def build_messages_with_lics[A: Aviso](

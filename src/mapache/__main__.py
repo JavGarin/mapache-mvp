@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from mapache.client import ClientError
-from mapache.compra_agil import CompraAgilError
+from mapache.compra_agil import CompraAgilError, fetch_detalle
 from mapache.config import ConfigError, load_config
 from mapache.notifier import ConsoleNotifier, NotifierError, TelegramNotifier
 from mapache.pipeline import (
@@ -132,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
                         config,
                         notifier,
                         seed=args.seed or primera,
+                        detalle_fn=fetch_detalle,
                     )
                     # Solo tras avisar: si el envío falla, el lote se relee.
                     confirmar_compra_agil(conn, items_ca)

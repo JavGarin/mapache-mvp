@@ -1,7 +1,7 @@
 # Spec — Versión Vigente (MVP + Web UI)
 
 ## Objetivo
-1. **Canal Telegram**: Recibir cada 12 h (11:17 y 23:17 UTC) **todas** las licitaciones **nuevas** (estado Publicada) que coincidan con desarrollo informático, consultoría TI y soluciones web. Si no hay nuevas, no se envía nada. En la misma corrida, las **Compras Ágiles** nuevas que coinciden con `compra_agil.include`/`exclude` (abiertas, con enlace a su ficha pública), en mensajes aparte "Mapache: N Compras Ágiles nuevas". La primera sincronización de Compra Ágil solo siembra (no envía).
+1. **Canal Telegram**: Recibir cada 12 h (11:17 y 23:17 UTC) **todas** las licitaciones **nuevas** (estado Publicada) que coincidan con desarrollo informático, consultoría TI y soluciones web. Si no hay nuevas, no se envía nada. En la misma corrida, las **Compras Ágiles** nuevas que coinciden con `compra_agil.include`/`exclude` (abiertas, con enlace a su ficha pública), en mensajes aparte "Mapache: N Compras Ágiles nuevas". Cada aviso de Compra Ágil agrega una línea "organismo · región · $monto" (del listado; se omite lo ausente). La primera sincronización de Compra Ágil solo siembra (no envía).
 2. **Canal Web Local**: Interfaz FastAPI interactiva en `127.0.0.1:8000` con dos pestañas independientes ("Licitaciones" y "Compra Ágil"), filtros en tiempo real, cálculo de cierre en horario de Chile y enlace/copiado rápido.
 
 ## Flujo Pipeline Telegram (Automático)
@@ -38,6 +38,9 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 - Web: 0 solicitudes (lee la base).
 - La marca de agua de Compra Ágil avanza solo tras avisar el lote; si Telegram falla, la
   corrida siguiente lo relee y `sent` evita repetidos.
+- Detalle de Compra Ágil (bot): antes de avisar se confirma que cada candidata siga abierta;
+  máximo 20 consultas por corrida, 1 s antes de cada una. Si una falla, no se consulta más
+  y las no verificadas se avisan igual. Con seed no se consulta.
 - Ingesta Compra Ágil (bot): incremental desde la marca de agua (~63 páginas cada 12 h;
   primera carga 48 h, ~130 páginas), tope 200 páginas.
 - Reintentos: 2 con backoff (2 s, 6 s) solo ante 5xx o timeout. 4xx falla de inmediato.

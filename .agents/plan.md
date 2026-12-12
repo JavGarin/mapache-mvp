@@ -21,9 +21,9 @@
   - [x] A2d: la Web lee de `items`, sin llamar a la API (datos de hasta 12 h; sincronizar
     desde "Buscar" se descarta para no gastar cuota por usuario).
   - AC: tests con DB mockeada, determinismo e idempotencia.
-- [ ] **A3 Verificación por detalle de candidatas**:
-  - Consulta a endpoint de detalle para pre-filtradas con tope estricto de solicitudes por sincronización.
-  - AC: tests con clientes mockeados y fixtures reales.
+- [x] **A3 Verificación por detalle de candidatas**: solo Compra Ágil, máximo 20 consultas
+  por corrida; descarta las que ya no están abiertas. El aviso muestra organismo, región y
+  monto (vienen en el listado).
 
 ### Bloque B — Telegram de Compra Ágil
 - [x] **B Telegram de Compra Ágil**: `notificar_compra_agil` sobre el lote de cada

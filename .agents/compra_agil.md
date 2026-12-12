@@ -83,6 +83,12 @@ Campos reales confirmados:
 * `links` (object):
   * `detalle` (string): ej. `"/v2/compra-agil/2074-55-COT26"`
 
+### Detalle (`payload` de `/v2/compra-agil/{codigo}`)
+> Muestra real: `tests/fixtures/compra_agil_detalle_sample.json`.
+* Repite `estado`, `fechas` e `institucion` del listado.
+* El monto está en `presupuesto.monto_disponible_clp` (en el listado: `montos`).
+* Agrega `descripcion`, `productos_solicitados` y `entrega` (dirección, plazo en días).
+
 ## 5. Zona Horaria de `fecha_cierre` (T9d / Verificación)
 
 **Deducción y Verificación**:

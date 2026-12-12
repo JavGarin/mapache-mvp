@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -29,8 +30,11 @@ from pathlib import Path
 
 from mapache.client import Licitacion, fetch_active, parse_licitaciones
 from mapache.compra_agil import (
+    PAUSA_SOLICITUDES,
     TZ_SANTIAGO,
     CompraAgil,
+    CompraAgilDetalle,
+    CompraAgilError,
     FetchResult,
     fetch_publicadas_desde,
 )
@@ -48,6 +52,8 @@ from mapache.store import (
 )
 
 logger = logging.getLogger(__name__)
+
+CA_MAX_DETALLES = 20  # tope de consultas de detalle por corrida
 
 
 def _utc_now_iso() -> str:
@@ -251,6 +257,48 @@ def confirmar_compra_agil(
         set_watermark(conn, FUENTE_CA, marca, now_fn())
 
 
+def _verificar_por_detalle(
+    candidatas: list[CompraAgil],
+    ticket: str,
+    ahora: datetime,
+    detalle_fn: Callable[[str, str], CompraAgilDetalle],
+    sleep_fn: Callable[[float], None],
+) -> list[CompraAgil]:
+    """Descarta las candidatas que según su detalle ya no están abiertas.
+
+    Consulta como máximo ``CA_MAX_DETALLES``. Es un control adicional: ante un
+    fallo deja de consultar y conserva las candidatas sin verificar.
+    """
+    vigentes: list[CompraAgil] = []
+    for i, ca in enumerate(candidatas[:CA_MAX_DETALLES]):
+        sleep_fn(PAUSA_SOLICITUDES)
+        try:
+            detalle = detalle_fn(ticket, ca.codigo)
+        except CompraAgilError as exc:
+            logger.warning(
+                "Compra Ágil: %d candidatas sin verificar: %s",
+                len(candidatas) - i,
+                exc,
+            )
+            return vigentes + candidatas[i:]
+        cerrada = bool(detalle.cierre) and (
+            datetime.fromisoformat(detalle.cierre) <= ahora
+        )
+        if cerrada or detalle.estado not in ("", "publicada"):
+            logger.info("Compra Ágil: %s ya no está abierta, se omite.", ca.codigo)
+            continue
+        vigentes.append(ca)
+
+    sin_verificar = candidatas[CA_MAX_DETALLES:]
+    if sin_verificar:
+        logger.warning(
+            "Compra Ágil: %d candidatas sin verificar (tope de %d consultas).",
+            len(sin_verificar),
+            CA_MAX_DETALLES,
+        )
+    return vigentes + sin_verificar
+
+
 def notificar_compra_agil(
     conn: Conn,
     items: list[CompraAgil],
@@ -258,6 +306,8 @@ def notificar_compra_agil(
     notifier: Notifier,
     now_fn: Callable[[], str] = _utc_now_iso,
     seed: bool = False,
+    detalle_fn: Callable[[str, str], CompraAgilDetalle] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
     """Avisa por Telegram las Compras Ágiles nuevas que coinciden con el perfil.
 
@@ -265,6 +315,8 @@ def notificar_compra_agil(
     las ya enviadas (tabla ``sent``). Con ``seed`` solo las marca, sin enviar
     (primera carga de 48 h: evita inundar el chat). Marca en ``sent`` solo las
     de mensajes enviados con éxito.
+
+    Con ``detalle_fn`` confirma antes, por detalle, que sigan abiertas.
 
     Returns:
         Cantidad de Compras Ágiles avisadas.
@@ -290,6 +342,10 @@ def notificar_compra_agil(
     candidatas.sort(key=lambda ca: ca.cierre or "9999")
     if config.max_per_run:
         candidatas = candidatas[: config.max_per_run]
+    if detalle_fn is not None:
+        candidatas = _verificar_por_detalle(
+            candidatas, config.mp_ticket, ahora, detalle_fn, sleep_fn
+        )
 
     enviadas = 0
     for texto, bloque in build_messages_with_lics(
