@@ -453,6 +453,8 @@ def test_fetch_detalle_from_real_fixture() -> None:
     assert len(detalle.productos) == 1
     assert detalle.productos[0]["nombre"] == "Publicidad en carteles"
     assert detalle.productos[0]["cantidad"] == 2
+    assert detalle.estado == "cerrada"
+    assert detalle.cierre == "2026-11-03T14:00:00+00:00"
 
 
 def test_fetch_publicadas_429_persistente_espera_y_luego_explica_limite() -> None:

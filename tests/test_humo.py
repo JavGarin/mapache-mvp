@@ -59,7 +59,13 @@ def test_humo_bot_y_web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     compra_agil["payload"]["paginacion"]["total_paginas"] = 1
     telegram = MagicMock(return_value=_json({"ok": True}))
     v1 = MagicMock(return_value=_json(_fixture("licitaciones_sample.json")))
-    v2 = MagicMock(side_effect=lambda *_, **__: _json(compra_agil))
+    detalle = _fixture("compra_agil_detalle_sample.json")
+    detalle["payload"]["estado"]["codigo"] = "publicada"
+
+    def api_v2(url: str, **_: object) -> MagicMock:
+        return _json(compra_agil if url.endswith("/compra-agil") else detalle)
+
+    v2 = MagicMock(side_effect=api_v2)
     monkeypatch.setattr(requests.Session, "get", v1)
     monkeypatch.setattr(requests, "get", v2)
     monkeypatch.setattr(requests, "post", telegram)
@@ -70,6 +76,12 @@ def test_humo_bot_y_web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     ):
         original = getattr(cli, nombre)
         monkeypatch.setattr(cli, nombre, partial(original, now_fn=lambda a=ahora: a))
+
+    monkeypatch.setattr(
+        cli,
+        "notificar_compra_agil",
+        partial(cli.notificar_compra_agil, sleep_fn=lambda _: None),
+    )
 
     args = ["--config", str(config), "--db", str(db)]
 
@@ -92,6 +104,9 @@ def test_humo_bot_y_web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     assert len(textos) == 1
     assert "ficha?code=9999-1-COT26" in textos[0]
     assert "4134-712-COT26" not in textos[0]
+    # Solo la nueva se verificó por detalle.
+    detalles = [c.args[0] for c in v2.call_args_list if "COT26" in c.args[0]]
+    assert [u.rsplit("/", 1)[1] for u in detalles] == ["9999-1-COT26"]
 
     # Web: muestra lo que guardó el bot, sin llamar a ninguna API.
     v1.reset_mock()

@@ -10,12 +10,14 @@ import pytest
 
 from mapache.compra_agil import (
     CompraAgil,
+    CompraAgilDetalle,
     CompraAgilError,
     FetchResult,
     parse_compra_agil,
 )
 from mapache.notifier import NotifierError
 from mapache.pipeline import (
+    CA_MAX_DETALLES,
     confirmar_compra_agil,
     notificar_compra_agil,
     sync_compra_agil,
@@ -242,6 +244,12 @@ def _cfg(include: list[str], exclude: list[str] | None = None, max_per_run: int 
     )
 
 
+def _detalle(
+    codigo: str, estado: str = "publicada", cierre: str = ""
+) -> CompraAgilDetalle:
+    return CompraAgilDetalle(codigo, "", [], estado=estado, cierre=cierre)
+
+
 def _cas() -> list[CompraAgil]:
     return [
         CompraAgil(
@@ -381,8 +389,9 @@ def test_cli_fallo_de_telegram_no_pierde_avisos(
     monkeypatch.setattr(
         cli,
         "notificar_compra_agil",
-        partial(notificar_compra_agil, now_fn=lambda: NOW),
+        partial(notificar_compra_agil, now_fn=lambda: NOW, sleep_fn=lambda _: None),
     )
+    monkeypatch.setattr(cli, "fetch_detalle", lambda _t, codigo: _detalle(codigo))
     db_path = tmp_path / "s.db"
     conn = open_db(db_path)
     set_watermark(conn, "compra_agil", "2026-12-11T08:00:00", now=NOW)
@@ -398,3 +407,136 @@ def test_cli_fallo_de_telegram_no_pierde_avisos(
     conn = open_db(db_path)
     assert get_watermark(conn, "compra_agil") == "2026-12-11T15:30:00"
     conn.close()
+
+
+# ---------------------------------------------------------------------------
+# A3: verificación por detalle antes de avisar
+# ---------------------------------------------------------------------------
+
+
+def _notificar_con_detalle(
+    db: sqlite3.Connection,
+    items: list[CompraAgil],
+    detalle_fn: MagicMock,
+    include: list[str],
+    **kwargs: object,
+) -> tuple[int, str, list[float]]:
+    """Avisa con detalle simulado; devuelve (enviadas, texto, pausas)."""
+    spy = _Spy()
+    pausas: list[float] = []
+    n = notificar_compra_agil(
+        db,
+        items,
+        _cfg(include),
+        spy,
+        now_fn=lambda: NOW,
+        detalle_fn=detalle_fn,
+        sleep_fn=pausas.append,
+        **kwargs,
+    )
+    return n, "\n".join(spy.messages), pausas
+
+
+@pytest.mark.parametrize(
+    "estado, cierre",
+    [
+        ("cancelada", ""),
+        ("cerrada", "2026-12-15T15:00:00+00:00"),
+        ("publicada", "2026-12-11T19:00:00+00:00"),  # cierre adelantado
+    ],
+)
+def test_detalle_descarta_las_que_ya_no_estan_abiertas(
+    db: sqlite3.Connection, estado: str, cierre: str
+) -> None:
+    from mapache.store import is_new
+
+    def detalle(_ticket: str, codigo: str) -> CompraAgilDetalle:
+        if codigo == "CA-3":
+            return _detalle(codigo, estado, cierre)
+        return _detalle(codigo)
+
+    fetch = MagicMock(side_effect=detalle)
+    n, texto, pausas = _notificar_con_detalle(
+        db, _cas(), fetch, ["sitio web", "software"]
+    )
+
+    assert n == 1
+    assert "CA-1" in texto and "CA-3" not in texto
+    assert texto.startswith("Mapache: 1 Compras Ágiles nuevas")
+    assert is_new(db, "CA-3")  # no se avisó: no se marca
+    # Solo las candidatas, con 1 s antes de cada solicitud.
+    assert [c.args for c in fetch.call_args_list] == [("t", "CA-3"), ("t", "CA-1")]
+    assert pausas == [1.0, 1.0]
+
+
+def test_detalle_fallido_avisa_igual_y_deja_de_consultar(
+    db: sqlite3.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Un 429 persistente espera minutos: no insistir con cada candidata."""
+    fetch = MagicMock(side_effect=CompraAgilError("HTTP 429"))
+    n, texto, _ = _notificar_con_detalle(db, _cas(), fetch, ["sitio web", "software"])
+
+    assert n == 2
+    assert "CA-1" in texto and "CA-3" in texto
+    assert fetch.call_count == 1
+    assert "sin verificar" in caplog.text.lower()
+
+
+def test_detalle_respeta_el_tope_y_avisa_el_resto(db: sqlite3.Connection) -> None:
+    items = [_ca(f"{i}-1-COT26", "2026-12-11 16:00") for i in range(25)]
+    fetch = MagicMock(side_effect=lambda _t, codigo: _detalle(codigo))
+    n, _, _ = _notificar_con_detalle(db, items, fetch, ["compra"])
+
+    assert CA_MAX_DETALLES == 20
+    assert fetch.call_count == CA_MAX_DETALLES
+    assert n == 25
+
+
+def test_detalle_no_se_consulta_en_seed(db: sqlite3.Connection) -> None:
+    fetch = MagicMock()
+    _notificar_con_detalle(db, _cas(), fetch, ["software"], seed=True)
+    assert not fetch.called
+
+
+def test_cli_verifica_candidatas_por_detalle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mapache.__main__ as cli
+
+    _stub_cli(monkeypatch, tmp_path)
+    assert cli.main(["--db", str(tmp_path / "s.db")]) == 0
+    kwargs = cli.notificar_compra_agil.call_args.kwargs
+    assert kwargs["detalle_fn"] is cli.fetch_detalle
+
+
+def test_aviso_incluye_organismo_region_y_monto(db: sqlite3.Connection) -> None:
+    """Salen del listado: no dependen de la consulta de detalle."""
+    muestra = Path(__file__).parent / "fixtures" / "compra_agil_sample.json"
+    items = parse_compra_agil(json.loads(muestra.read_text(encoding="utf-8")))
+    ca = next(i for i in items if i.codigo == "2074-55-COT26")
+    spy = _Spy()
+    notificar_compra_agil(
+        db, [ca], _cfg(["pendones"]), spy, now_fn=lambda: "2026-10-29T23:00:00+00:00"
+    )
+    assert (
+        "\nDepartamento Provincial de Educación de Magallanes · "
+        "Región de Magallanes y de la Antártica · $260.000\n"
+        "https://buscador.mercadopublico.cl/ficha?code=2074-55-COT26"
+    ) in spy.messages[0]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"institucion": None, "montos": None},
+        {"institucion": "x", "montos": {"monto_disponible_clp": "x"}},
+        {"montos": {"monto_disponible_clp": 0}},
+    ],
+)
+def test_listado_sin_datos_extra_no_agrega_linea(extra: dict) -> None:
+    from mapache.notifier import format_message
+
+    item = {"codigo": "1-2-COT26", "nombre": "Sitio web", **extra}
+    (ca,) = parse_compra_agil({"success": "OK", "payload": {"items": [item]}})
+    assert format_message(ca) == f"Sitio web\n{ca.url}"

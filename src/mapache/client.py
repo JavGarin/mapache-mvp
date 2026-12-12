@@ -50,6 +50,11 @@ class Licitacion:
         """URL pública directa de la ficha de adquisición."""
         return f"{BASE_DETAIL_URL}{self.codigo_externo}"
 
+    @property
+    def datos(self) -> str:
+        """Línea extra del aviso: el listado v1 no trae organismo ni monto."""
+        return ""
+
 
 def parse_licitaciones(payload: Any) -> list[Licitacion]:
     """Parsea y valida la estructura de licitaciones de la API o fixture.

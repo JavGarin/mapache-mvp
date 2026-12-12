@@ -27,7 +27,7 @@ _PAGE_SIZE = 50
 _TIMEOUT = 15
 _BACKOFF = (2, 6)
 # La API v2 limita ráfagas (HTTP 429 con 0,3 s entre páginas; sin 429 con 1 s).
-_PAUSA_PAGINAS = 1.0  # segundos entre páginas
+PAUSA_SOLICITUDES = 1.0  # segundos entre solicitudes
 _ESPERA_429 = 60  # segundos antes de reintentar tras HTTP 429
 MSG_CUOTA = (
     "Límite de solicitudes de la API alcanzado (HTTP 429) tras reintentar. "
@@ -52,11 +52,20 @@ class CompraAgil:
     estado: str  # e.g. "publicada"
     cierre: str  # ISO UTC string ("YYYY-MM-DDTHH:MM:SSZ"), vacío si ausente
     publicacion: str = ""  # "YYYY-MM-DD HH:MM" tal cual la API (hora de Chile)
+    organismo: str = ""
+    region: str = ""
+    monto_clp: int = 0  # monto disponible; 0 si ausente
 
     @property
     def url(self) -> str:
         """Enlace a la ficha pública (mismo contrato que ``Licitacion.url``)."""
         return ficha_url(self.codigo)
+
+    @property
+    def datos(self) -> str:
+        """Línea "organismo · región · $monto" para el aviso, sin los ausentes."""
+        monto = f"${self.monto_clp:,}".replace(",", ".") if self.monto_clp else ""
+        return " · ".join(d for d in (self.organismo, self.region, monto) if d)
 
 
 @dataclass(frozen=True)
@@ -66,6 +75,8 @@ class CompraAgilDetalle:
     codigo: str
     descripcion: str
     productos: list[dict[str, Any]]
+    estado: str = ""  # e.g. "publicada", "cerrada"; vacío si ausente
+    cierre: str = ""  # ISO UTC, vacío si ausente
 
 
 @dataclass(frozen=True)
@@ -115,6 +126,11 @@ def parse_fecha_pub(raw: str | None) -> datetime | None:
         return None
 
 
+def _dict(valor: Any) -> dict[str, Any]:
+    """Devuelve ``valor`` si es dict; si no, un dict vacío."""
+    return valor if isinstance(valor, dict) else {}
+
+
 def parse_compra_agil(payload: Any) -> list[CompraAgil]:
     """Parsea la respuesta de la API y retorna lista de CompraAgil.
 
@@ -153,6 +169,8 @@ def parse_compra_agil(payload: Any) -> list[CompraAgil]:
         except (KeyError, TypeError) as exc:
             logger.warning("compra_agil: item[%d] inválido (%s), se omite", i, exc)
             continue
+        institucion = _dict(item.get("institucion"))
+        monto = _dict(item.get("montos")).get("monto_disponible_clp")
         result.append(
             CompraAgil(
                 codigo=codigo,
@@ -160,6 +178,9 @@ def parse_compra_agil(payload: Any) -> list[CompraAgil]:
                 estado=estado,
                 cierre=cierre,
                 publicacion=publicacion,
+                organismo=str(institucion.get("organismo_comprador") or "").strip(),
+                region=str(institucion.get("nombre_region") or "").strip(),
+                monto_clp=round(monto) if isinstance(monto, int | float) else 0,
             )
         )
     return result
@@ -194,7 +215,11 @@ def parse_detalle_compra_agil(data: Any) -> CompraAgilDetalle:
         raise CompraAgilError(f"Campo obligatorio ausente en detalle: {exc}") from exc
 
     return CompraAgilDetalle(
-        codigo=codigo, descripcion=descripcion, productos=productos
+        codigo=codigo,
+        descripcion=descripcion,
+        productos=productos,
+        estado=str(_dict(payload.get("estado")).get("codigo") or "").lower(),
+        cierre=parse_fecha_cierre(_dict(payload.get("fechas")).get("fecha_cierre")),
     )
 
 
@@ -274,7 +299,7 @@ def fetch_publicadas(
 
     for page in range(1, max_pages + 1):
         if page > 1:
-            sleep_fn(_PAUSA_PAGINAS)
+            sleep_fn(PAUSA_SOLICITUDES)
         params: dict[str, Any] = {
             "estado": "publicada",
             "tamano_pagina": _PAGE_SIZE,
@@ -351,7 +376,7 @@ def fetch_publicadas_desde(
 
     for page in range(1, max_pages + 1):
         if page > 1:
-            sleep_fn(_PAUSA_PAGINAS)
+            sleep_fn(PAUSA_SOLICITUDES)
 
         params: dict[str, Any] = {
             "estado": "publicada",

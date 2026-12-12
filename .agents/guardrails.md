@@ -15,7 +15,7 @@ Fuente: https://www.chilecompra.gob.cl/api/ (revisado 2026-12-11).
   Sin scraping de páginas HTML (política del proyecto).
 - Cuota: 10.000 solicitudes/día por ticket, no modificable; prohibido eludirla. Monitoreo
   por IP; el uso abusivo puede suspender o bloquear el ticket.
-- Presupuesto por ejecución: v1 = 1 solicitud (+ reintentos); la web no llama a la API; ingesta v2 incremental ≤ 200 páginas. Siempre 1 s entre páginas.
+- Presupuesto por ejecución: v1 = 1 solicitud (+ reintentos); la web no llama a la API; ingesta v2 incremental ≤ 200 páginas + ≤ 20 detalles. Siempre 1 s entre páginas.
 - Reintentar solo 5xx/timeout con backoff. 429: v1 no se reintenta; v2 espera 60 s
   (máx. 2 veces). Sin polling continuo.
 - 1 ticket = 1 persona. No rotar tickets ni IPs.
