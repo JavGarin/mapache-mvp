@@ -1,0 +1,361 @@
+"""Rutas y página de acceso: Google o código por correo, solo para invitados.
+
+Sin ``SUPABASE_URL`` no hay login: es el uso local, en ``127.0.0.1``.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import secrets
+import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
+
+from mapache.auth import (
+    AuthConfig,
+    AuthError,
+    CodigoInvalido,
+    Identidad,
+    canjear_codigo,
+    enviar_codigo,
+    leer_auth_config,
+    nuevo_pkce,
+    url_google,
+    verificar_codigo,
+)
+from mapache.config import ConfigError
+from mapache.cuentas import (
+    borrar_sesion,
+    crear_sesion,
+    esta_invitado,
+    leer_sesion,
+    normalizar_correo,
+)
+from mapache.store import Conn, connect
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/auth")
+
+COOKIE = "mapache_sesion"
+COOKIE_PKCE = "mapache_pkce"
+DIAS_SESION = 30
+CACHE_SEGUNDOS = 60  # lo que puede tardar en cortarse una invitación retirada
+NO_INVITADO = "Ese correo no tiene invitación. Pídela a quien te habló de Mapache."
+
+AVISOS = {
+    "fallo": "No se pudo entrar con Google. Intenta de nuevo.",
+    "no_invitado": NO_INVITADO,
+}
+
+# token → (instante monotónico de lectura, persona)
+_CACHE_SESIONES: dict[str, tuple[float, Identidad]] = {}
+
+Correo = Annotated[
+    str, Field(max_length=254, pattern=r"^\s*[^@\s]+@[^@\s]+\.[^@\s]{2,}\s*$")
+]
+
+
+class PedirCodigo(BaseModel):
+    """Solicitud de un código por correo."""
+
+    correo: Correo
+
+
+class VerificarCodigo(PedirCodigo):
+    """Código recibido por correo."""
+
+    codigo: Annotated[str, Field(pattern=r"^[0-9]{6,10}$")]
+
+
+def _ahora_iso() -> str:
+    """Instante actual en ISO UTC (reemplazable en tests)."""
+    return datetime.now(UTC).isoformat()
+
+
+@contextmanager
+def _base() -> Iterator[Conn]:
+    """Conexión a la base, con errores legibles y sin credenciales."""
+    try:
+        url = os.environ.get("DATABASE_URL", "").strip()
+        with closing(connect(url, Path("state.db"))) as conn:
+            yield conn
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Error de base de datos en el login: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudo leer la base de datos. Intenta de nuevo.",
+        ) from None
+
+
+def config_login() -> AuthConfig | None:
+    """Configuración vigente; incompleta → 500, nunca web abierta."""
+    try:
+        return leer_auth_config()
+    except ConfigError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
+
+
+def _exigir_config() -> AuthConfig:
+    cfg = config_login()
+    if cfg is None:
+        raise HTTPException(status_code=404, detail="El login no está activado.")
+    return cfg
+
+
+def leer_usuario(request: Request) -> Identidad | None:
+    """Persona de la cookie de sesión, o ``None``."""
+    token = request.cookies.get(COOKIE)
+    if not token:
+        return None
+    ahora = time.monotonic()
+    previa = _CACHE_SESIONES.get(token)
+    if previa and ahora - previa[0] < CACHE_SEGUNDOS:
+        return previa[1]
+    _CACHE_SESIONES.pop(token, None)
+    with _base() as conn:
+        quien = leer_sesion(conn, token, _ahora_iso())
+    if quien:
+        _CACHE_SESIONES[token] = (ahora, quien)
+    return quien
+
+
+def exigir_usuario(request: Request) -> Identidad | None:
+    """Dependencia de la API: 401 sin sesión; ``None`` si no hay login (local)."""
+    if config_login() is None:
+        return None
+    quien = leer_usuario(request)
+    if quien is None:
+        raise HTTPException(status_code=401, detail="Inicia sesión para continuar.")
+    return quien
+
+
+def _abrir_sesion(cfg: AuthConfig, quien: Identidad, resp: Response) -> bool:
+    """Crea la sesión y su cookie si la persona está invitada."""
+    now = _ahora_iso()
+    expira = datetime.fromisoformat(now) + timedelta(days=DIAS_SESION)
+    token = secrets.token_urlsafe(32)
+    with _base() as conn:
+        if not esta_invitado(conn, quien.correo):
+            return False
+        crear_sesion(conn, token, quien, now, expira.isoformat())
+    resp.set_cookie(
+        COOKIE,
+        token,
+        max_age=DIAS_SESION * 86400,
+        httponly=True,
+        secure=cfg.segura,
+        samesite="lax",
+    )
+    return True
+
+
+@router.get("/google")
+def entrar_con_google(request: Request) -> Response:
+    """Envía a Google; el verificador queda en una cookie breve."""
+    cfg = _exigir_config()
+    # La cookie debe quedar en el mismo host al que vuelve Google.
+    if request.url.netloc != urlsplit(cfg.base_url).netloc:
+        return RedirectResponse(f"{cfg.base_url}/auth/google", status_code=303)
+    verificador, desafio = nuevo_pkce()
+    resp = RedirectResponse(url_google(cfg, desafio), status_code=303)
+    resp.set_cookie(
+        COOKIE_PKCE,
+        verificador,
+        max_age=600,
+        path="/auth",
+        httponly=True,
+        secure=cfg.segura,
+        samesite="lax",
+    )
+    return resp
+
+
+@router.get("/callback")
+def volver_de_google(request: Request, code: str = "") -> Response:
+    """Vuelta de Google: solo vale en el navegador que inició el acceso."""
+    cfg = _exigir_config()
+    verificador = request.cookies.get(COOKIE_PKCE)
+    resp = RedirectResponse("/", status_code=303)
+    aviso = "fallo"
+    if code and verificador:
+        try:
+            quien = canjear_codigo(cfg, code, verificador)
+            aviso = "" if _abrir_sesion(cfg, quien, resp) else "no_invitado"
+        except AuthError as exc:
+            logger.warning("Acceso con Google fallido: %s", type(exc).__name__)
+    if aviso:
+        resp.headers["location"] = f"/?aviso={aviso}"
+    resp.delete_cookie(COOKIE_PKCE, path="/auth")
+    return resp
+
+
+@router.post("/codigo")
+def pedir_codigo(datos: PedirCodigo) -> dict[str, str]:
+    """Envía un código si el correo está invitado; la respuesta no lo revela."""
+    cfg = _exigir_config()
+    correo = normalizar_correo(datos.correo)
+    with _base() as conn:
+        invitado = esta_invitado(conn, correo)
+    if invitado:
+        try:
+            enviar_codigo(cfg, correo)
+        except AuthError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from None
+    return {"mensaje": "Si tu correo tiene invitación, te llegará un código."}
+
+
+@router.post("/verificar")
+def entrar_con_codigo(datos: VerificarCodigo, resp: Response) -> dict[str, bool]:
+    """Cambia el código por una sesión."""
+    cfg = _exigir_config()
+    try:
+        quien = verificar_codigo(cfg, normalizar_correo(datos.correo), datos.codigo)
+    except CodigoInvalido as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except AuthError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    if not _abrir_sesion(cfg, quien, resp):
+        raise HTTPException(status_code=403, detail=NO_INVITADO)
+    return {"ok": True}
+
+
+@router.post("/salir")
+def salir(request: Request, resp: Response) -> dict[str, bool]:
+    """Cierra la sesión en el servidor y borra la cookie."""
+    token = request.cookies.get(COOKIE)
+    if token:
+        _CACHE_SESIONES.pop(token, None)
+        with _base() as conn:
+            borrar_sesion(conn, token)
+    resp.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
+LOGIN_HTML = """\
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Entrar a Mapache</title>
+  {favicon_tag}
+  <style>{style}
+    .login { max-width: 400px; }
+    .login .brand { justify-content: center; margin-bottom: 20px; }
+    .login .panel { display: grid; gap: 16px; padding: 24px; }
+    .login form { margin: 0; }
+    .login a.btn-sec, .login button { width: 100%; text-align: center; }
+    .login a.btn-sec { text-decoration: none; font-weight: 600; padding: 10px; }
+    .login button.btn-primary { justify-content: center; padding: 10px; }
+    .login .panel input { width: 100%; }
+    .login form > div { display: grid; gap: 6px; }
+    .login hr { border: none; border-top: 1px solid var(--border); }
+    .login .error-box { margin: 0; }
+  </style>
+</head>
+<body>
+  <main class="container login">
+    <div class="brand">{logo_img}<h1>Mapache</h1></div>
+    <div class="panel">
+      <p>Oportunidades de Mercado Público según tus intereses.</p>
+      <div id="error" class="error-box" role="alert"{error_visible}>{aviso}</div>
+      <a class="btn-sec" href="/auth/google">Continuar con Google</a>
+      <hr>
+      <form id="correoForm">
+        <div>
+          <label for="correoInput">Correo</label>
+          <input type="email" id="correoInput" autocomplete="email" required
+                 maxlength="254">
+        </div>
+        <button type="submit" class="btn-primary">Enviarme un código</button>
+      </form>
+      <form id="codigoForm" hidden>
+        <p id="mensaje" role="status"></p>
+        <div>
+          <label for="codigoInput">Código</label>
+          <input type="text" id="codigoInput" inputmode="numeric" required
+                 autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10"
+                 title="Solo los números del código">
+        </div>
+        <button type="submit" class="btn-primary">Entrar</button>
+        <button type="button" id="volverBtn" class="btn-sec">Usar otro correo</button>
+      </form>
+      <p class="muted">Solo con invitación. Usamos tu correo únicamente
+        para identificarte.</p>
+    </div>
+    <p class="source-note">Fuente: Dirección ChileCompra</p>
+  </main>
+  <script>
+    function $(id) { return document.getElementById(id); }
+
+    function mostrarError(texto) {
+      $('error').textContent = texto || '';
+      $('error').style.display = texto ? 'block' : 'none';
+    }
+
+    async function enviar(form, url, datos) {
+      var btn = form.querySelector('[type=submit]');
+      btn.disabled = true;
+      mostrarError('');
+      try {
+        var resp = await fetch(url, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(datos)
+        });
+        var data = await resp.json().catch(function() { return {}; });
+        if (resp.ok) return data;
+        mostrarError(typeof data.detail === 'string'
+          ? data.detail : 'Revisa el dato ingresado.');
+      } catch(e) {
+        mostrarError('No hay conexión con Mapache. Intenta de nuevo.');
+      } finally {
+        btn.disabled = false;
+      }
+      return null;
+    }
+
+    $('correoForm').onsubmit = async function(ev) {
+      ev.preventDefault();
+      var data = await enviar(this, '/auth/codigo', {correo: $('correoInput').value});
+      if (!data) return;
+      $('correoForm').hidden = true;
+      $('codigoForm').hidden = false;
+      $('mensaje').textContent = data.mensaje;
+      $('codigoInput').value = '';
+      $('codigoInput').focus();
+    };
+
+    $('codigoForm').onsubmit = async function(ev) {
+      ev.preventDefault();
+      var data = await enviar(this, '/auth/verificar', {
+        correo: $('correoInput').value, codigo: $('codigoInput').value.trim()
+      });
+      if (data) location.replace('/');
+    };
+
+    $('volverBtn').onclick = function() {
+      mostrarError('');
+      $('codigoForm').hidden = true;
+      $('correoForm').hidden = false;
+      $('correoInput').focus();
+    };
+  </script>
+</body>
+</html>"""
+
+
+def pagina_login(aviso: str | None) -> str:
+    """Página de acceso; un aviso desconocido se ignora."""
+    texto = AVISOS.get(aviso or "", "")
+    visible = ' style="display:block"' if texto else ""
+    return LOGIN_HTML.replace("{error_visible}", visible).replace("{aviso}", texto)

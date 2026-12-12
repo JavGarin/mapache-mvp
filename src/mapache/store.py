@@ -10,6 +10,7 @@ Tablas (en Postgres las crea ``supabase/migrations``; en SQLite, ``open_db``):
   organismo, region, monto_clp)``: catálogo completo ingerido, una fila por
   (fuente, código). ``cierre`` en UTC. Los tres últimos, solo en Compra Ágil.
 - ``sync_state(source, watermark, updated_at)``: marca de agua por fuente.
+- ``invitados`` y ``sesiones``: acceso a la web (ver ``cuentas``).
 """
 
 from __future__ import annotations
@@ -49,6 +50,17 @@ _SQLITE_DDL = (
         source      TEXT PRIMARY KEY,
         watermark   TEXT,
         updated_at  TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS invitados (
+        correo       TEXT PRIMARY KEY,
+        invitado_at  TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS sesiones (
+        token_hash  TEXT PRIMARY KEY,
+        usuario_id  TEXT NOT NULL,
+        correo      TEXT NOT NULL,
+        creada_at   TEXT NOT NULL,
+        expira_at   TEXT NOT NULL
     )""",
 )
 

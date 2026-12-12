@@ -63,7 +63,9 @@ _DEFAULT_CA_CFG = CompraAgilConfig(
 
 
 @pytest.fixture(autouse=True)
-def _reset_cache() -> None:
+def _reset_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SUPABASE_URL", raising=False)  # sin login
+    monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY", raising=False)
     web_module._CACHE = None
 
 
