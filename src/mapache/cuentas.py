@@ -1,4 +1,4 @@
-"""Invitados y sesiones, en la misma base que ``store``.
+"""Invitados, sesiones y datos de cada persona, en la misma base que ``store``.
 
 De cada sesión solo se guarda el hash del token: leer la base no permite entrar.
 """
@@ -6,6 +6,9 @@ De cada sesión solo se guarda el hash del token: leer la base no permite entrar
 from __future__ import annotations
 
 import hashlib
+import json
+import sqlite3
+from typing import Any
 
 from mapache.auth import Identidad
 from mapache.store import Conn, _sql
@@ -92,4 +95,101 @@ def borrar_sesion(conn: Conn, token: str) -> None:
     conn.execute(
         _sql(conn, "DELETE FROM sesiones WHERE token_hash = ?"), (_hash(token),)
     )
+    conn.commit()
+
+
+def guardar_intereses(
+    conn: Conn, usuario_id: str, empresa: str, filtros: dict[str, Any], now: str
+) -> None:
+    """Crea o reemplaza los intereses de una persona."""
+    conn.execute(
+        _sql(
+            conn,
+            "INSERT INTO intereses (usuario_id, empresa, filtros, creado_at, "
+            "actualizado_at) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT (usuario_id) DO UPDATE SET empresa = excluded.empresa, "
+            "filtros = excluded.filtros, actualizado_at = excluded.actualizado_at",
+        ),
+        (usuario_id, empresa, json.dumps(filtros, ensure_ascii=False), now, now),
+    )
+    conn.commit()
+
+
+def leer_intereses(conn: Conn, usuario_id: str) -> dict[str, Any] | None:
+    """Filtros y empresa de una persona, o ``None`` si aún no los define."""
+    row = conn.execute(
+        _sql(conn, "SELECT empresa, filtros FROM intereses WHERE usuario_id = ?"),
+        (usuario_id,),
+    ).fetchone()
+    return {**json.loads(row[1]), "empresa": row[0]} if row else None
+
+
+def guardar_opinion(
+    conn: Conn, usuario_id: str, fuente: str, codigo: str, sirve: bool | None, now: str
+) -> None:
+    """Guarda si un resultado sirve; ``None`` quita la opinión."""
+    if sirve is None:
+        conn.execute(
+            _sql(
+                conn,
+                "DELETE FROM opiniones "
+                "WHERE usuario_id = ? AND fuente = ? AND codigo = ?",
+            ),
+            (usuario_id, fuente, codigo),
+        )
+    else:
+        conn.execute(
+            _sql(
+                conn,
+                "INSERT INTO opiniones (usuario_id, fuente, codigo, sirve, creada_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT (usuario_id, fuente, codigo) DO UPDATE SET "
+                "sirve = excluded.sirve, creada_at = excluded.creada_at",
+            ),
+            (usuario_id, fuente, codigo, sirve, now),
+        )
+    conn.commit()
+
+
+def listar_opiniones(conn: Conn, usuario_id: str) -> list[dict[str, Any]]:
+    """Opiniones de una persona."""
+    rows = conn.execute(
+        _sql(conn, "SELECT fuente, codigo, sirve FROM opiniones WHERE usuario_id = ?"),
+        (usuario_id,),
+    ).fetchall()
+    return [{"fuente": f, "codigo": c, "sirve": bool(s)} for f, c, s in rows]
+
+
+def registrar_evento(
+    conn: Conn,
+    usuario_id: str,
+    tipo: str,
+    now: str,
+    fuente: str | None = None,
+    codigo: str | None = None,
+) -> None:
+    """Anota un uso de la web (``entrada``, ``busqueda`` o ``ficha``)."""
+    conn.execute(
+        _sql(
+            conn,
+            "INSERT INTO eventos (usuario_id, tipo, fuente, codigo, creado_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+        ),
+        (usuario_id, tipo, fuente, codigo, now),
+    )
+    conn.commit()
+
+
+def eliminar_cuenta(conn: Conn, quien: Identidad) -> None:
+    """Borra a la persona y todo lo suyo, invitación incluida, o nada si falla."""
+    for tabla in ("intereses", "opiniones", "eventos", "sesiones"):
+        conn.execute(
+            _sql(conn, f"DELETE FROM {tabla} WHERE usuario_id = ?"),
+            (quien.usuario_id,),
+        )
+    conn.execute(_sql(conn, "DELETE FROM invitados WHERE correo = ?"), (quien.correo,))
+    if not isinstance(conn, sqlite3.Connection):  # identidad en Supabase Auth
+        conn.execute(
+            _sql(conn, "DELETE FROM auth.users WHERE id = ?"), (quien.usuario_id,)
+        )
     conn.commit()

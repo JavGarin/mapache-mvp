@@ -11,6 +11,7 @@ Tablas (en Postgres las crea ``supabase/migrations``; en SQLite, ``open_db``):
   (fuente, código). ``cierre`` en UTC. Los tres últimos, solo en Compra Ágil.
 - ``sync_state(source, watermark, updated_at)``: marca de agua por fuente.
 - ``invitados`` y ``sesiones``: acceso a la web (ver ``cuentas``).
+- ``intereses``, ``opiniones`` y ``eventos``: datos de cada persona (``cuentas``).
 """
 
 from __future__ import annotations
@@ -61,6 +62,29 @@ _SQLITE_DDL = (
         correo      TEXT NOT NULL,
         creada_at   TEXT NOT NULL,
         expira_at   TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS intereses (
+        usuario_id      TEXT PRIMARY KEY,
+        empresa         TEXT NOT NULL DEFAULT '',
+        filtros         TEXT NOT NULL,
+        creado_at       TEXT NOT NULL,
+        actualizado_at  TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS opiniones (
+        usuario_id  TEXT NOT NULL,
+        fuente      TEXT NOT NULL,
+        codigo      TEXT NOT NULL,
+        sirve       INTEGER NOT NULL,
+        creada_at   TEXT NOT NULL,
+        PRIMARY KEY (usuario_id, fuente, codigo)
+    )""",
+    """CREATE TABLE IF NOT EXISTS eventos (
+        id          INTEGER PRIMARY KEY,
+        usuario_id  TEXT NOT NULL,
+        tipo        TEXT NOT NULL,
+        fuente      TEXT,
+        codigo      TEXT,
+        creado_at   TEXT NOT NULL
     )""",
 )
 

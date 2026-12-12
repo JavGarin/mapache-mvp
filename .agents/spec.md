@@ -36,6 +36,13 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   propio). Sin ellas, usar solo Google.
 - Retirar una invitación cierra sus sesiones (hasta 60 s por la caché). "Salir" cierra la
   sesión en el servidor.
+- **Datos de cada persona** (solo con login; la persona sale de la sesión): los intereses se
+  guardan en la cuenta y no en el navegador. La primera vez se conserva lo que hubiera en él.
+- **Opinión**: "Me sirve" / "No me sirve" en cada resultado; repetir la quita. No oculta nada.
+- **Uso** (`eventos`): entradas, búsquedas (una cada 30 min) y fichas abiertas. Nunca qué se
+  buscó. Si falla el registro, la web sigue funcionando.
+- **Eliminar cuenta**: borra intereses, opiniones, eventos, sesiones, invitación y el usuario
+  de Supabase Auth. Para volver hace falta otra invitación.
 - `MAPACHE_URL` debe ser `https://`, salvo en el propio equipo.
 
 ## Parámetros de Configuración (`config.yaml`)

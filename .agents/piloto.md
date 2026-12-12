@@ -52,10 +52,10 @@ Tablas nuevas (la migración se escribe en la fase 3 y se aplica con autorizaci�
 |---|---|
 | `invitados` | correo, fecha de invitación |
 | `sesiones` | hash del token, usuario, correo, creación y vencimiento |
-| `intereses` | usuario, empresa, palabras por fuente, regiones, monto mínimo, avisos sí/no |
+| `intereses` | usuario, empresa, filtros (JSON de "Mis intereses"), creación y cambio. Avisos sí/no: F5 |
 | `notifications` | usuario, canal, fuente, código, fecha (evita repetir avisos) |
 | `opiniones` | usuario, fuente, código, sirve sí/no, fecha |
-| `eventos` | usuario, tipo (entrada, búsqueda, abrir ficha), fuente, código, fecha |
+| `eventos` | usuario, tipo (entrada, búsqueda cada 30 min como máximo, abrir ficha), fuente, código, fecha |
 
 ## Qué se mide (metas propuestas)
 | Pregunta | Medida | Meta |
