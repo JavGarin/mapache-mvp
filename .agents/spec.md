@@ -26,6 +26,18 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 4. "Actualizado" = última sincronización del bot (hasta 12 h). Caché en memoria de 300 s.
 5. Pie de página "Fuente: Dirección ChileCompra".
 
+## Acceso a la web
+- Sin `SUPABASE_URL` ni `SUPABASE_PUBLISHABLE_KEY` no hay login (uso local). Con solo una de
+  las dos, la web responde 500: nunca queda abierta por error.
+- Con login, `/` muestra la página de acceso y la API responde 401 si no hay sesión.
+- Entran solo los correos de `invitados` (`python -m scripts.invitar`). Pedir un código con
+  un correo no invitado da la misma respuesta, sin enviar nada.
+- El código por correo necesita plantillas de Supabase con `{{ .Token }}` (requieren SMTP
+  propio). Sin ellas, usar solo Google.
+- Retirar una invitación cierra sus sesiones (hasta 60 s por la caché). "Salir" cierra la
+  sesión en el servidor.
+- `MAPACHE_URL` debe ser `https://`, salvo en el propio equipo.
+
 ## Parámetros de Configuración (`config.yaml`)
 - `max_per_run`: 0 = sin límite para Telegram.
 - `include` / `exclude`: listas de matching para licitaciones clásicas.

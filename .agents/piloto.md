@@ -34,19 +34,24 @@ móvil nativa, postular desde Mapache, histórico de licitaciones.
 - **Seguridad**: ver Diseño. **Fuente**: toda salida cita "Fuente: Dirección ChileCompra".
 
 ## Diseño
-- **Login**: Supabase Auth (Google y código por correo). FastAPI completa el flujo y guarda
-  la sesión en una cookie `HttpOnly`, `Secure`, `SameSite=Lax`. Sin dependencias nuevas.
-- **Bots**: Cloudflare Turnstile en el formulario de correo. Google no lo necesita.
+- **Login**: Supabase Auth (Google con PKCE y código por correo) solo confirma la identidad;
+  sus tokens se descartan. La sesión es de Mapache: 30 días, cookie `HttpOnly`, `Secure`
+  (con HTTPS), `SameSite=Lax`, y en la base solo el hash. Sin dependencias nuevas.
+- **Bots**: Cloudflare Turnstile en el formulario de correo, antes de publicar (fase 4).
+  Mientras tanto, solo se envían códigos a correos invitados.
 - **Autorización**: el servidor toma el usuario de la sesión, nunca de un parámetro. RLS
   activo y sin políticas, como el resto: el navegador no accede a las tablas. El servidor
   filtra siempre por usuario y hay tests de que nadie lee datos ajenos.
-- **Correo**: requiere SMTP propio. El de Supabase solo envía a miembros del proyecto.
+- **Correo**: requiere SMTP propio. El de Supabase solo envía a miembros del proyecto y, en
+  el plan gratuito, no deja editar las plantillas: llega un enlace, no el código. Hasta
+  tenerlo (fase 4), solo se puede entrar con Google.
 
 Tablas nuevas (la migración se escribe en la fase 3 y se aplica con autorización):
 
 | Tabla | Contenido |
 |---|---|
 | `invitados` | correo, fecha de invitación |
+| `sesiones` | hash del token, usuario, correo, creación y vencimiento |
 | `intereses` | usuario, empresa, palabras por fuente, regiones, monto mínimo, avisos sí/no |
 | `notifications` | usuario, canal, fuente, código, fecha (evita repetir avisos) |
 | `opiniones` | usuario, fuente, código, sirve sí/no, fecha |

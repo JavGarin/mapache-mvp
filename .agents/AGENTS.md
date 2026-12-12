@@ -29,10 +29,11 @@ HTML único sin frameworks JS.
 
 ## Estructura
 ```
-src/mapache/{__main__,config,client,compra_agil,matcher,store,notifier,pipeline,web}.py
+src/mapache/{__main__,config,client,compra_agil,matcher,store,notifier,pipeline,
+             web,auth,cuentas,login}.py
 tests/            # espeja src/; fixtures en tests/fixtures; archivos solo en tmp_path
 supabase/migrations/  # esquema PostgreSQL versionado (aplicar antes de desplegar)
-scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms, probe)
+scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms, probe) e invitar
 config.yaml       # keywords y parámetros (versionado) · .env → secretos (ignorado)
 .github/workflows/run.yml   # cron Telegram
 .github/workflows/ci.yml    # verify.sh en cada push/PR

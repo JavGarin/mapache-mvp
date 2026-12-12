@@ -1,0 +1,318 @@
+"""Login: invitados, sesiones y rutas. SQLite temporal y Supabase Auth simulado."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+
+import mapache.login as login
+import mapache.web as web
+from mapache.auth import AuthError, CodigoInvalido, Identidad
+from mapache.cuentas import (
+    crear_sesion,
+    esta_invitado,
+    invitar,
+    leer_sesion,
+    listar_invitados,
+    quitar_invitado,
+)
+from mapache.store import open_db
+from scripts import invitar as cli_invitar
+
+ANA = Identidad("u-1", "ana@pyme.cl")
+AHORA = "2026-12-12T12:00:00+00:00"
+DESPUES = "2027-01-11T12:00:00+00:00"  # 30 días
+
+
+@pytest.fixture()
+def db(tmp_path: Path) -> Path:
+    path = tmp_path / "login.db"
+    with closing(open_db(path)) as conn:
+        invitar(conn, "Ana@Pyme.cl ", AHORA)
+    return path
+
+
+@pytest.fixture()
+def cliente(db: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """Web con login activo, invitada Ana y reloj fijo."""
+    monkeypatch.setenv("SUPABASE_URL", "https://ref.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_x")
+    monkeypatch.delenv("MAPACHE_URL", raising=False)
+    monkeypatch.setattr(login, "connect", lambda *_: open_db(db))
+    monkeypatch.setattr(login, "_ahora_iso", lambda: AHORA)
+    monkeypatch.setattr(web, "connect", lambda *_: open_db(db))
+    monkeypatch.setattr(web, "_CACHE", None)
+    login._CACHE_SESIONES.clear()
+    with patch.object(web, "load_config", MagicMock(side_effect=web.ConfigError("x"))):
+        yield TestClient(
+            web.app, base_url="http://127.0.0.1:8000", follow_redirects=False
+        )
+
+
+def _filas(db: Path, sql: str) -> list[tuple]:
+    with closing(sqlite3.connect(db)) as conn:
+        return conn.execute(sql).fetchall()
+
+
+def _entrar(cliente: TestClient, quien: Identidad = ANA):
+    with patch.object(login, "verificar_codigo", return_value=quien):
+        return cliente.post(
+            "/auth/verificar", json={"correo": quien.correo, "codigo": "123456"}
+        )
+
+
+# --- Invitados y sesiones ---------------------------------------------------
+
+
+def test_invitados_ignora_mayusculas_y_espacios(db: Path) -> None:
+    with closing(open_db(db)) as conn:
+        invitar(conn, "ana@pyme.cl", AHORA)  # idempotente
+        assert esta_invitado(conn, " ANA@pyme.cl")
+        assert not esta_invitado(conn, "otra@pyme.cl")
+        assert listar_invitados(conn) == ["ana@pyme.cl"]
+
+
+def test_sesion_vence_y_termina_al_quitar_la_invitacion(db: Path) -> None:
+    with closing(open_db(db)) as conn:
+        crear_sesion(conn, "token", ANA, AHORA, DESPUES)
+        assert leer_sesion(conn, "token", AHORA) == ANA
+        assert leer_sesion(conn, "otro", AHORA) is None
+        assert leer_sesion(conn, "token", DESPUES) is None
+        assert quitar_invitado(conn, "ana@pyme.cl")
+        assert leer_sesion(conn, "token", AHORA) is None
+        invitar(conn, "ana@pyme.cl", AHORA)
+        assert leer_sesion(conn, "token", AHORA) is None  # no revive
+        assert not quitar_invitado(conn, "nadie@pyme.cl")
+
+
+def test_crear_sesion_borra_las_vencidas(db: Path) -> None:
+    with closing(open_db(db)) as conn:
+        crear_sesion(conn, "vieja", ANA, AHORA, DESPUES)
+        crear_sesion(conn, "nueva", ANA, DESPUES, "2027-02-11T12:00:00+00:00")
+    assert len(_filas(db, "SELECT * FROM sesiones")) == 1
+
+
+# --- Acceso -----------------------------------------------------------------
+
+
+def test_sin_login_configurado_la_web_local_sigue_abierta(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SUPABASE_URL")
+    monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY")
+    html = cliente.get("/").text
+    assert "Mis intereses" in html
+    assert "salirBtn" not in html
+
+
+def test_login_a_medias_no_deja_entrar(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SUPABASE_PUBLISHABLE_KEY")
+    for resp in (cliente.get("/"), cliente.get("/api/opciones")):
+        assert resp.status_code == 500
+        assert "Mis intereses" not in resp.text
+
+
+def test_sin_sesion_muestra_login_y_bloquea_la_api(cliente: TestClient) -> None:
+    resp = cliente.get("/")
+    assert resp.status_code == 200
+    assert "Continuar con Google" in resp.text
+    assert 'for="correoInput"' in resp.text
+    assert "Mis intereses" not in resp.text
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.headers["x-frame-options"] == "DENY"
+    assert cliente.get("/api/opciones").status_code == 401
+    assert cliente.post("/api/search", json={}).status_code == 401
+
+
+def test_cookie_inventada_no_entra(cliente: TestClient) -> None:
+    cliente.cookies.set(login.COOKIE, "inventada")
+    assert cliente.get("/api/opciones").status_code == 401
+
+
+# --- Código por correo ------------------------------------------------------
+
+
+def test_codigo_solo_se_envia_a_invitados_sin_revelarlo(cliente: TestClient) -> None:
+    with patch.object(login, "enviar_codigo") as enviar:
+        si = cliente.post("/auth/codigo", json={"correo": " Ana@pyme.cl"})
+        no = cliente.post("/auth/codigo", json={"correo": "otra@pyme.cl"})
+    assert si.status_code == no.status_code == 200
+    assert si.json() == no.json()
+    enviar.assert_called_once()
+    assert enviar.call_args.args[1] == "ana@pyme.cl"
+
+
+@pytest.mark.parametrize("correo", ["", "ana", "a@b", "a b@c.cl", "a" * 250 + "@c.cl"])
+def test_correo_invalido(cliente: TestClient, correo: str) -> None:
+    with patch.object(login, "enviar_codigo") as enviar:
+        resp = cliente.post("/auth/codigo", json={"correo": correo})
+    assert resp.status_code == 422
+    enviar.assert_not_called()
+
+
+def test_fallo_al_enviar_se_explica(cliente: TestClient) -> None:
+    with patch.object(login, "enviar_codigo", side_effect=AuthError("Espera.")):
+        resp = cliente.post("/auth/codigo", json={"correo": "ana@pyme.cl"})
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "Espera."
+
+
+def test_entrar_con_codigo_crea_sesion_protegida(cliente: TestClient, db: Path) -> None:
+    resp = _entrar(cliente)
+    assert resp.status_code == 200
+    cookie = resp.headers["set-cookie"]
+    assert "HttpOnly" in cookie and "SameSite=lax" in cookie
+    assert "Secure" not in cookie  # http local
+    token = cliente.cookies[login.COOKIE]
+    assert len(token) >= 43
+    assert token not in str(_filas(db, "SELECT * FROM sesiones"))  # solo el hash
+
+    html = cliente.get("/").text
+    assert "Mis intereses" in html
+    assert "ana@pyme.cl" in html
+    assert "salirBtn" in html
+    assert cliente.get("/api/opciones").status_code == 500  # pasó el 401
+
+
+def test_cookie_segura_con_https(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MAPACHE_URL", "https://mapache.example")
+    assert "Secure" in _entrar(cliente).headers["set-cookie"]
+
+
+def test_codigo_incorrecto(cliente: TestClient) -> None:
+    with patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")):
+        resp = cliente.post(
+            "/auth/verificar", json={"correo": "ana@pyme.cl", "codigo": "000000"}
+        )
+    assert resp.status_code == 400
+    assert login.COOKIE not in cliente.cookies
+
+
+def test_no_invitado_no_entra_aunque_el_codigo_sirva(cliente: TestClient) -> None:
+    resp = _entrar(cliente, Identidad("u-2", "otra@pyme.cl"))
+    assert resp.status_code == 403
+    assert login.COOKIE not in cliente.cookies
+
+
+def test_salir_invalida_la_sesion_en_el_servidor(cliente: TestClient, db: Path) -> None:
+    _entrar(cliente)
+    token = cliente.cookies[login.COOKIE]
+    assert "ana@pyme.cl" in cliente.get("/").text
+    assert cliente.post("/auth/salir").status_code == 200
+    assert _filas(db, "SELECT * FROM sesiones") == []
+    cliente.cookies.set(login.COOKIE, token)
+    assert cliente.get("/api/opciones").status_code == 401
+
+
+def test_sesion_en_cache_evita_consultar_la_base_en_cada_clic(
+    cliente: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _entrar(cliente)
+    abrir = MagicMock(side_effect=lambda *_: open_db(db))
+    monkeypatch.setattr(login, "connect", abrir)
+    with patch("mapache.login.time.monotonic", return_value=1000.0) as reloj:
+        cliente.get("/")
+        cliente.get("/")
+        assert abrir.call_count == 1
+        reloj.return_value += login.CACHE_SEGUNDOS
+        cliente.get("/")
+        assert abrir.call_count == 2
+
+
+def test_error_de_base_no_filtra_credenciales(
+    cliente: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(
+        login, "connect", MagicMock(side_effect=OSError("postgresql://u:clave@h"))
+    )
+    cliente.cookies.set(login.COOKIE, "x")
+    resp = cliente.get("/api/opciones")
+    assert resp.status_code == 502
+    assert "clave" not in resp.text + caplog.text
+
+
+# --- Google -----------------------------------------------------------------
+
+
+def _ir_a_google(cliente: TestClient) -> str:
+    resp = cliente.get("/auth/google")
+    assert resp.status_code == 303
+    return resp.headers["location"]
+
+
+def test_google_ida_y_vuelta(cliente: TestClient) -> None:
+    destino = urlsplit(_ir_a_google(cliente))
+    assert destino.netloc == "ref.supabase.co"
+    assert parse_qs(destino.query)["code_challenge"]
+    with patch.object(login, "canjear_codigo", return_value=ANA) as canjear:
+        resp = cliente.get("/auth/callback", params={"code": "c"})
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/"
+    assert canjear.call_args.args[1] == "c"
+    assert len(canjear.call_args.args[2]) >= 43
+    assert "ana@pyme.cl" in cliente.get("/").text
+    assert login.COOKIE_PKCE not in cliente.cookies
+
+
+def test_google_usa_siempre_la_direccion_configurada(db: Path, cliente) -> None:
+    """Abierta como 'localhost', la cookie no llegaría de vuelta a 127.0.0.1."""
+    otro = TestClient(web.app, base_url="http://localhost:8000", follow_redirects=False)
+    resp = otro.get("/auth/google")
+    assert resp.headers["location"] == "http://127.0.0.1:8000/auth/google"
+
+
+def test_google_sin_verificador_no_canjea(cliente: TestClient) -> None:
+    """Un enlace de callback ajeno no puede iniciar sesión por ti."""
+    with patch.object(login, "canjear_codigo") as canjear:
+        resp = cliente.get("/auth/callback", params={"code": "ajeno"})
+    canjear.assert_not_called()
+    assert resp.headers["location"] == "/?aviso=fallo"
+
+
+@pytest.mark.parametrize(
+    ("efecto", "aviso"),
+    [
+        ({"side_effect": AuthError("x")}, "fallo"),
+        ({"return_value": Identidad("u-2", "otra@pyme.cl")}, "no_invitado"),
+    ],
+)
+def test_google_no_entra(cliente: TestClient, efecto: dict, aviso: str) -> None:
+    _ir_a_google(cliente)
+    with patch.object(login, "canjear_codigo", **efecto):
+        resp = cliente.get("/auth/callback", params={"code": "c"})
+    assert resp.headers["location"] == f"/?aviso={aviso}"
+    assert login.COOKIE not in cliente.cookies
+    assert login.AVISOS[aviso] in cliente.get(f"/?aviso={aviso}").text
+
+
+def test_aviso_desconocido_no_se_refleja(cliente: TestClient) -> None:
+    assert "<script>x" not in cliente.get("/", params={"aviso": "<script>x"}).text
+
+
+# --- scripts/invitar.py -----------------------------------------------------
+
+
+def test_script_invitar(
+    db: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(cli_invitar, "connect", lambda *_: open_db(db))
+    monkeypatch.setattr(cli_invitar, "load_dotenv", lambda: None)
+    assert cli_invitar.main(["beto@pyme.cl"]) == 0
+    assert cli_invitar.main(["--quitar", "ana@pyme.cl"]) == 0
+    capsys.readouterr()
+    assert cli_invitar.main([]) == 0
+    assert capsys.readouterr().out.split() == ["beto@pyme.cl"]
+    assert cli_invitar.main(["no-es-correo"]) == 1

@@ -12,19 +12,27 @@ from __future__ import annotations
 import logging
 import os
 import time
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime
+from html import escape
 from pathlib import Path
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from mapache.config import AppConfig, ConfigError, load_config
+from mapache.config import AppConfig, ConfigError, load_config, load_dotenv
+from mapache.login import (
+    config_login,
+    exigir_usuario,
+    leer_usuario,
+    pagina_login,
+)
+from mapache.login import router as login_router
 from mapache.matcher import matches, normalize
 from mapache.store import Catalogo, ItemGuardado, connect, listar_abiertos
 
@@ -55,7 +63,22 @@ SIN_DATOS = "A\u00fan no hay datos guardados. Ejecuta el bot: python -m mapache"
 # (instante monotónico de lectura, catálogo por fuente)
 _CACHE: tuple[float, dict[str, Catalogo]] | None = None
 
-app = FastAPI(title="Mapache", docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def _al_iniciar(_: FastAPI) -> AsyncIterator[None]:
+    """Carga .env antes de la primera visita: define si hay login."""
+    load_dotenv()
+    yield
+
+
+app = FastAPI(
+    title="Mapache",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    lifespan=_al_iniciar,
+)
+app.include_router(login_router)
 
 Texto = Annotated[str, Field(max_length=80)]
 Lista = Annotated[list[Texto], Field(max_length=50)]
@@ -267,7 +290,7 @@ _HTML_STYLE = """
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
     }
     .fila { display: flex; gap: 8px; margin-top: 6px; }
-    .panel input[type=text], .panel input[type=number] {
+    .panel input:not([type=checkbox]) {
       flex: 1; min-width: 0; padding: 8px 12px; border-radius: 6px;
       border: 1px solid var(--campo); background: var(--bg);
       color: var(--text); font: inherit; font-size: 0.95rem;
@@ -293,6 +316,8 @@ _HTML_STYLE = """
       background: none; border: none; color: var(--text); cursor: pointer;
       width: 24px; height: 24px; border-radius: 12px; font-size: 1.1rem;
     }
+    .cuenta { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .cuenta .muted { overflow-wrap: anywhere; }
     .pie {
       display: flex; flex-wrap: wrap; gap: 8px;
       align-items: center; justify-content: space-between;
@@ -394,6 +419,7 @@ _HTML_BODY = """\
       </div>
       <button id="searchBtn" type="button" class="btn-primary"
               onclick="buscar()">Actualizar</button>
+      {cuenta}
     </header>
 
     <details id="intereses" class="panel">
@@ -627,12 +653,22 @@ _HTML_SCRIPT = """\
       } catch(e) {
         throw new Error('No hay conexi\u00f3n con Mapache. Intenta de nuevo.');
       }
+      if (resp.status === 401) location.reload();  // sesi\u00f3n vencida
       if (!resp.ok) {
         var data = await resp.json().catch(function() { return {}; });
         throw new Error(typeof data.detail === 'string'
           ? data.detail : 'Error HTTP ' + resp.status);
       }
       return resp.json();
+    }
+
+    async function salir() {
+      try {
+        await pedir('/auth/salir', {method: 'POST'});
+        location.reload();
+      } catch(err) {
+        mostrarError('errorBox', err.message);
+      }
     }
 
     async function cargarOpciones() {
@@ -874,8 +910,17 @@ INDEX_HTML = _HTML_HEAD + "\n" + _HTML_BODY + "\n" + _HTML_SCRIPT
 
 
 @app.get("/", response_class=HTMLResponse)
-def index() -> str:
-    """Página principal."""
+def index(request: Request, aviso: str | None = None) -> HTMLResponse:
+    """Página principal, o la de acceso si hay login y falta la sesión."""
+    usuario = leer_usuario(request) if config_login() else None
+    pagina = INDEX_HTML if usuario or not config_login() else pagina_login(aviso)
+    cuenta = (
+        f'<div class="cuenta"><span class="muted">{escape(usuario.correo)}</span>'
+        '<button type="button" id="salirBtn" class="btn-sec" onclick="salir()">'
+        "Salir</button></div>"
+        if usuario
+        else ""
+    )
     has_logo = get_logo_exists()
     favicon_tag = (
         '<link rel="icon" type="image/png" href="/assets/mapache.png">'
@@ -885,10 +930,14 @@ def index() -> str:
     logo_img = (
         '<img src="/assets/mapache.png" alt="Mapache" class="logo">' if has_logo else ""
     )
-    return (
-        INDEX_HTML.replace("{favicon_tag}", favicon_tag)
+    html = (
+        pagina.replace("{favicon_tag}", favicon_tag)
         .replace("{logo_img}", logo_img)
         .replace("{style}", _HTML_STYLE)
+        .replace("{cuenta}", cuenta)
+    )
+    return HTMLResponse(
+        html, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"}
     )
 
 
@@ -977,7 +1026,7 @@ def _coincide(
     return lambda it: any(matches(it.nombre, inc, exc) for inc, exc in grupos)
 
 
-@app.get("/api/opciones")
+@app.get("/api/opciones", dependencies=[Depends(exigir_usuario)])
 def opciones() -> dict[str, list[str]]:
     """Rubros sugeridos y regiones presentes en las Compras Ágiles abiertas."""
     cfg = _leer_config()
@@ -988,7 +1037,7 @@ def opciones() -> dict[str, list[str]]:
     }
 
 
-@app.post("/api/search")
+@app.post("/api/search", dependencies=[Depends(exigir_usuario)])
 def search(intereses: Intereses | None = None) -> dict[str, Any]:
     """Busca lo abierto que coincide con ``intereses`` (sin ellos, el principal)."""
     cfg = _leer_config()

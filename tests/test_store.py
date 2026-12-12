@@ -278,7 +278,7 @@ def test_migracion_postgres_cubre_tablas_y_rls() -> None:
     """La migración de Supabase define las mismas tablas y bloquea la API pública."""
     migs = sorted((Path(__file__).parent.parent / "supabase/migrations").glob("*.sql"))
     sql = "\n".join(m.read_text(encoding="utf-8") for m in migs).lower()
-    for table in ("sent", "items", "sync_state"):
+    for table in ("sent", "items", "sync_state", "invitados", "sesiones"):
         assert f"create table if not exists public.{table}" in sql
         assert f"alter table public.{table} enable row level security" in sql
     for columna in ("organismo text", "region text", "monto_clp bigint"):
