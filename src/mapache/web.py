@@ -20,11 +20,11 @@ from pathlib import Path
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 
+from mapache.auth import Identidad
 from mapache.config import AppConfig, ConfigError, load_config, load_dotenv
 from mapache.login import (
     config_login,
@@ -34,6 +34,8 @@ from mapache.login import (
 )
 from mapache.login import router as login_router
 from mapache.matcher import matches, normalize
+from mapache.mis_datos import Intereses, anotar_busqueda
+from mapache.mis_datos import router as mis_datos_router
 from mapache.store import Catalogo, ItemGuardado, connect, listar_abiertos
 
 logger = logging.getLogger(__name__)
@@ -79,20 +81,7 @@ app = FastAPI(
     lifespan=_al_iniciar,
 )
 app.include_router(login_router)
-
-Texto = Annotated[str, Field(max_length=80)]
-Lista = Annotated[list[Texto], Field(max_length=50)]
-
-
-class Intereses(BaseModel):
-    """Lo que el usuario quiere ver. Región y monto: solo Compra Ágil."""
-
-    rubros: Lista = []
-    incluir: Lista = []
-    excluir: Lista = []
-    regiones: Lista = []
-    monto_min: int = Field(default=0, ge=0)
-
+app.include_router(mis_datos_router)
 
 # Montar assets si la carpeta existe
 ASSETS_DIR = Path(__file__).parent.parent.parent / "assets"
@@ -388,6 +377,17 @@ _HTML_STYLE = """
       display: inline-flex; align-items: center; gap: 4px;
       margin-left: auto; transition: all 0.15s ease;
     }
+    #miCuenta { margin-top: 24px; }
+    .opinion { display: inline-flex; gap: 6px; }
+    .opinion button {
+      background: transparent; color: var(--text); font: inherit;
+      border: 1px solid var(--campo); border-radius: 14px;
+      min-height: 28px; padding: 2px 10px; cursor: pointer;
+    }
+    .opinion button[aria-pressed=true] {
+      background: var(--primary); border-color: var(--primary);
+      color: var(--on-primary); font-weight: 600;
+    }
     .btn-copy:hover {
       background: var(--tag-bg); color: var(--text);
       border-color: var(--text-muted);
@@ -470,7 +470,7 @@ _HTML_BODY = """\
         </details>
 
         <div class="pie">
-          <p class="muted">Se guarda solo en este navegador.</p>
+          <p id="guardado" class="muted" role="status"></p>
           <button type="button" id="limpiarBtn" class="btn-sec"
                   onclick="limpiar()">Limpiar todo</button>
         </div>
@@ -510,12 +510,40 @@ _HTML_BODY = """\
         <div id="resultsCA" class="list"></div>
       </div>
     </div>
+    {mi_cuenta}
     <p class="source-note">Fuente: Direcci\u00f3n ChileCompra</p>
   </div>"""
 
+_HTML_MI_CUENTA = """\
+<details id="miCuenta" class="panel" hidden>
+      <summary><h2>Mi cuenta</h2></summary>
+      <form onsubmit="return false">
+        <div>
+          <label for="empresaInput">Nombre de tu empresa (opcional)</label>
+          <div class="fila">
+            <input type="text" id="empresaInput" maxlength="120"
+                   autocomplete="organization">
+          </div>
+        </div>
+        <p class="muted">Guardamos tu correo, tus intereses y opiniones, y cuándo
+          entras, buscas o abres una ficha, para evaluar el piloto.</p>
+        <div class="pie">
+          <p class="muted">Eliminar la cuenta borra todo y no se puede deshacer.</p>
+          <button type="button" id="eliminarBtn" class="btn-sec"
+                  onclick="eliminarCuenta()">Eliminar mi cuenta</button>
+        </div>
+      </form>
+    </details>"""
+
 _HTML_SCRIPT = """\
   <script>
+    var CUENTA = {con_cuenta};  // con login, los datos viven en la cuenta
     var CLAVE = 'mapache.intereses';
+    var cuentaLista = !CUENTA;
+    var opiniones = {};
+    var porGuardar = false;
+    var esperaGuardar = null;
+    var colaGuardar = Promise.resolve();
     var rawLic = [];
     var rawCA = [];
     var activeTab = 'lic';
@@ -523,13 +551,17 @@ _HTML_SCRIPT = """\
     var turno = 0;
     var espera = null;
     var opciones = null;
-    var intereses = leerIntereses();
+    var intereses = CUENTA ? normalizar({}) : leerIntereses();
 
     function $(id) { return document.getElementById(id); }
 
     function leerIntereses() {
       var d = {};
       try { d = JSON.parse(localStorage.getItem(CLAVE)) || {}; } catch(e) {}
+      return normalizar(d);
+    }
+
+    function normalizar(d) {
       function lista(v) {
         return Array.isArray(v)
           ? v.filter(function(x) { return typeof x === 'string'; }) : [];
@@ -538,7 +570,8 @@ _HTML_SCRIPT = """\
         rubros: lista(d.rubros), incluir: lista(d.incluir),
         excluir: lista(d.excluir), regiones: lista(d.regiones),
         monto_min: Number.isSafeInteger(d.monto_min) && d.monto_min > 0
-          ? d.monto_min : 0
+          ? d.monto_min : 0,
+        empresa: typeof d.empresa === 'string' ? d.empresa : ''
       };
     }
 
@@ -546,8 +579,61 @@ _HTML_SCRIPT = """\
       return intereses.rubros.length + intereses.incluir.length > 0;
     }
 
+    async function cargarCuenta() {
+      var datos = await pedir('/api/mis-datos');
+      datos.opiniones.forEach(function(o) {
+        opiniones[o.fuente + ' ' + o.codigo] = o.sirve;
+      });
+      // La primera vez se conserva lo elegido antes en este navegador.
+      var previos = datos.intereses ? null : leerIntereses();
+      intereses = normalizar(datos.intereses || previos);
+      cuentaLista = true;
+      $('guardado').textContent = 'Se guarda en tu cuenta.';
+      if (previos && hayIntereses()) guardarPronto();
+      else borrarLocal();
+      $('empresaInput').value = intereses.empresa;
+      $('empresaInput').oninput = function() {
+        intereses.empresa = this.value;
+        guardarPronto();
+      };
+      $('miCuenta').hidden = false;
+      pintarIntereses();
+    }
+
+    function borrarLocal() {  // otra persona podría usar este navegador
+      try { localStorage.removeItem(CLAVE); } catch(e) {}
+    }
+
+    function guardarPronto() {
+      porGuardar = true;
+      clearTimeout(esperaGuardar);
+      esperaGuardar = setTimeout(guardar, 600);
+    }
+
+    function guardar() {
+      clearTimeout(esperaGuardar);
+      if (!porGuardar) return colaGuardar;
+      porGuardar = false;
+      var cuerpo = JSON.stringify(intereses);
+      colaGuardar = colaGuardar.then(function() {  // en orden: gana lo último
+        return pedir('/api/intereses', {
+          method: 'PUT', headers: {'Content-Type': 'application/json'},
+          body: cuerpo, keepalive: true
+        });
+      }).then(function() {
+        borrarLocal();
+        $('guardado').textContent = 'Guardado en tu cuenta.';
+      }, function() {
+        porGuardar = true;
+        $('guardado').textContent =
+          'No se pudo guardar. Se reintentará con tu próximo cambio.';
+      });
+      return colaGuardar;
+    }
+
     function cambio() {
-      try { localStorage.setItem(CLAVE, JSON.stringify(intereses)); } catch(e) {}
+      if (CUENTA) guardarPronto();
+      else try { localStorage.setItem(CLAVE, JSON.stringify(intereses)); } catch(e) {}
       renderResumen();
       clearTimeout(espera);
       espera = setTimeout(buscar, 250);
@@ -555,7 +641,8 @@ _HTML_SCRIPT = """\
 
     function limpiar() {
       intereses = {
-        rubros: [], incluir: [], excluir: [], regiones: [], monto_min: 0
+        rubros: [], incluir: [], excluir: [], regiones: [], monto_min: 0,
+        empresa: intereses.empresa
       };
       document.querySelectorAll('#interesesForm input').forEach(function(el) {
         if (el.type === 'checkbox') el.checked = false;
@@ -664,11 +751,87 @@ _HTML_SCRIPT = """\
 
     async function salir() {
       try {
+        await guardar();
         await pedir('/auth/salir', {method: 'POST'});
         location.reload();
       } catch(err) {
         mostrarError('errorBox', err.message);
       }
+    }
+
+    async function eliminarCuenta() {
+      if (!confirm('Se borrarán tu cuenta, tus intereses, tus opiniones y tu ' +
+        'invitación. Para volver necesitarás otra invitación. ¿Eliminar?')) return;
+      porGuardar = false;
+      clearTimeout(esperaGuardar);
+      try {
+        await colaGuardar;
+        await pedir('/api/cuenta', {method: 'DELETE'});
+        borrarLocal();
+        location.replace('/?aviso=eliminada');
+      } catch(err) {
+        mostrarError('errorBox', err.message);
+        $('errorBox').scrollIntoView();
+      }
+    }
+
+    function opinionHtml(fuente, it) {
+      if (!CUENTA) return '';
+      var actual = opiniones[fuente + ' ' + it.code];
+      return '<span class="opinion">' + [true, false].map(function(sirve) {
+        var texto = sirve ? 'Me sirve' : 'No me sirve';
+        return '<button type="button" data-fuente="' + fuente + '" data-code="' +
+          escapeHtml(it.code) + '" data-sirve="' + sirve + '" aria-pressed="' +
+          (actual === sirve) + '" aria-label="' + texto + ': ' +
+          escapeHtml(it.nombre) + '">' + texto + '</button>';
+      }).join('') + '</span>';
+    }
+
+    async function opinar(btn) {
+      var grupo = btn.parentNode;
+      if (grupo.dataset.ocupado) return;
+      grupo.dataset.ocupado = '1';
+      var clave = btn.dataset.fuente + ' ' + btn.dataset.code;
+      var antes = opiniones[clave];
+      var elegida = btn.dataset.sirve === 'true';
+      function pintar(valor) {
+        opiniones[clave] = valor;
+        grupo.querySelectorAll('button').forEach(function(b) {
+          b.setAttribute('aria-pressed', String(b.dataset.sirve === String(valor)));
+        });
+      }
+      var nueva = antes === elegida ? null : elegida;  // repetir la quita
+      pintar(nueva);
+      try {
+        await pedir('/api/opiniones', {
+          method: 'PUT', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            fuente: btn.dataset.fuente, codigo: btn.dataset.code, sirve: nueva
+          })
+        });
+        mostrarError('errorBox', '');
+      } catch(err) {
+        pintar(antes);
+        mostrarError('errorBox', 'No se guardó tu opinión. ' + err.message);
+      }
+      delete grupo.dataset.ocupado;
+    }
+
+    function alPresionar(ev) {
+      var btn = ev.target.closest('.opinion button');
+      if (btn && ev.type === 'click') { opinar(btn); return; }
+      var ficha = ev.target.closest('a[data-code]');
+      if (!ficha || ev.button > 1) return;  // clic normal o con la rueda
+      fetch('/api/ficha', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        keepalive: true, body: JSON.stringify({
+          fuente: ficha.dataset.fuente, codigo: ficha.dataset.code
+        })
+      }).catch(function() {});
+    }
+
+    function datosFicha(fuente, it) {
+      return ' data-fuente="' + fuente + '" data-code="' + escapeHtml(it.code) + '"';
     }
 
     async function cargarOpciones() {
@@ -692,6 +855,10 @@ _HTML_SCRIPT = """\
       var btn = $('searchBtn');
       btn.disabled = true;
       try {
+        if (!cuentaLista) {
+          $('conteo').textContent = 'Cargando tu cuenta...';
+          await cargarCuenta();
+        }
         if (!opciones) {
           $('conteo').textContent = 'Cargando oportunidades...';
           await cargarOpciones();
@@ -766,22 +933,37 @@ _HTML_SCRIPT = """\
       filterList();
     }
 
+    function pintarIntereses() {
+      renderChips('incluir');
+      renderChips('excluir');
+      $('montoInput').value = intereses.monto_min || '';
+      $('soloCA').open = intereses.regiones.length > 0 || intereses.monto_min > 0;
+      $('intereses').open = !hayIntereses();
+      $('intereses').hidden = false;
+      renderResumen();
+    }
+
     function iniciar() {
       ['incluir', 'excluir'].forEach(function(campo) {
-        renderChips(campo);
         $(campo + 'Input').onkeydown = function(ev) {
           if (ev.key === 'Enter') { ev.preventDefault(); agregar(campo); }
         };
       });
-      $('montoInput').value = intereses.monto_min || '';
       $('montoInput').oninput = function() {
         var n = Math.floor(Number(this.value));
         intereses.monto_min = Number.isSafeInteger(n) && n > 0 ? n : 0;
         cambio();
       };
-      $('soloCA').open = intereses.regiones.length > 0 || intereses.monto_min > 0;
-      $('intereses').open = !hayIntereses();
-      renderResumen();
+      if (CUENTA) {
+        // Editar antes de cargar la cuenta borraría lo guardado.
+        $('intereses').hidden = true;
+        $('resultados').addEventListener('click', alPresionar);
+        $('resultados').addEventListener('auxclick', alPresionar);
+        window.addEventListener('pagehide', guardar);
+      } else {
+        $('guardado').textContent = 'Se guarda solo en este navegador.';
+        pintarIntereses();
+      }
       buscar();
     }
 
@@ -822,12 +1004,12 @@ _HTML_SCRIPT = """\
         var uc = it.is_urgent ? 'urgent' : '';
         return '<div class="card ' + uc + '">' +
           '<a href="' + escapeHtml(it.url) +
-          '" target="_blank" rel="noopener noreferrer" class="card-title">' +
-          escapeHtml(it.nombre) + '</a>' +
+          '" target="_blank" rel="noopener noreferrer" class="card-title"' +
+          datosFicha('licitacion', it) + '>' + escapeHtml(it.nombre) + '</a>' +
           '<div class="card-meta">' +
           '<span><strong>C\u00f3digo:</strong> ' + escapeHtml(it.code) + '</span>' +
           '<span><strong>Cierre:</strong> ' + escapeHtml(it.cierre_fmt) + '</span>' +
-          badgeHtml(it) +
+          badgeHtml(it) + opinionHtml('licitacion', it) +
           '<button class="btn-copy" data-val="' + escapeHtml(it.url) +
           '" onclick="copyText(this.getAttribute(\\'data-val\\'),this)">' +
           'Copiar enlace</button>' +
@@ -855,8 +1037,8 @@ _HTML_SCRIPT = """\
         var href = it.url || caSearchUrl;
         var titleEl = href
           ? '<a href="' + escapeHtml(href) +
-            '" target="_blank" rel="noopener noreferrer" class="card-title">' +
-            escapeHtml(it.nombre) + '</a>'
+            '" target="_blank" rel="noopener noreferrer" class="card-title"' +
+            datosFicha('compra_agil', it) + '>' + escapeHtml(it.nombre) + '</a>'
           : '<span class="card-title-plain">' + escapeHtml(it.nombre) + '</span>';
         var datosEl = it.datos
           ? '<div class="card-datos">' + escapeHtml(it.datos) + '</div>' : '';
@@ -864,7 +1046,7 @@ _HTML_SCRIPT = """\
           '<div class="card-meta">' +
           '<span><strong>C\u00f3digo:</strong> ' + escapeHtml(it.code) + '</span>'+
           '<span><strong>Cierre:</strong> ' + escapeHtml(it.cierre_fmt) + '</span>' +
-          badgeHtml(it) +
+          badgeHtml(it) + opinionHtml('compra_agil', it) +
           '<button class="btn-copy" data-val="' + escapeHtml(it.code) +
           '" onclick="copyText(this.getAttribute(\\'data-val\\'),this)">' +
           'Copiar c\u00f3digo</button>' +
@@ -934,6 +1116,8 @@ def index(request: Request, aviso: str | None = None) -> HTMLResponse:
         pagina.replace("{favicon_tag}", favicon_tag)
         .replace("{logo_img}", logo_img)
         .replace("{style}", _HTML_STYLE)
+        .replace("{mi_cuenta}", _HTML_MI_CUENTA if usuario else "")
+        .replace("{con_cuenta}", "true" if usuario else "false")
         .replace("{cuenta}", cuenta)
     )
     return HTMLResponse(
@@ -1037,9 +1221,14 @@ def opciones() -> dict[str, list[str]]:
     }
 
 
-@app.post("/api/search", dependencies=[Depends(exigir_usuario)])
-def search(intereses: Intereses | None = None) -> dict[str, Any]:
+@app.post("/api/search")
+def search(
+    quien: Annotated[Identidad | None, Depends(exigir_usuario)],
+    tareas: BackgroundTasks,
+    intereses: Intereses | None = None,
+) -> dict[str, Any]:
     """Busca lo abierto que coincide con ``intereses`` (sin ellos, el principal)."""
+    anotar_busqueda(quien, tareas)
     cfg = _leer_config()
     datos = _leer_catalogos()
     if intereses is None:

@@ -39,6 +39,7 @@ from mapache.cuentas import (
     esta_invitado,
     leer_sesion,
     normalizar_correo,
+    registrar_evento,
 )
 from mapache.store import Conn, connect
 
@@ -50,6 +51,8 @@ COOKIE_PKCE = "mapache_pkce"
 DIAS_SESION = 30
 CACHE_SEGUNDOS = 60  # lo que puede tardar en cortarse una invitación retirada
 NO_INVITADO = "Ese correo no tiene invitación. Pídela a quien te habló de Mapache."
+
+ELIMINADA = "Tu cuenta y tus datos fueron eliminados."
 
 AVISOS = {
     "fallo": "No se pudo entrar con Google. Intenta de nuevo.",
@@ -81,15 +84,20 @@ def _ahora_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def ahora_iso() -> str:
+    """Instante actual para los otros módulos de la cuenta."""
+    return _ahora_iso()
+
+
 @contextmanager
-def _base() -> Iterator[Conn]:
+def abrir_base() -> Iterator[Conn]:
     """Conexión a la base, con errores legibles y sin credenciales."""
     try:
         url = os.environ.get("DATABASE_URL", "").strip()
         with closing(connect(url, Path("state.db"))) as conn:
             yield conn
     except Exception as exc:  # noqa: BLE001
-        logger.error("Error de base de datos en el login: %s", type(exc).__name__)
+        logger.error("Error de base de datos en la cuenta: %s", type(exc).__name__)
         raise HTTPException(
             status_code=502,
             detail="No se pudo leer la base de datos. Intenta de nuevo.",
@@ -121,7 +129,7 @@ def leer_usuario(request: Request) -> Identidad | None:
     if previa and ahora - previa[0] < CACHE_SEGUNDOS:
         return previa[1]
     _CACHE_SESIONES.pop(token, None)
-    with _base() as conn:
+    with abrir_base() as conn:
         quien = leer_sesion(conn, token, _ahora_iso())
     if quien:
         _CACHE_SESIONES[token] = (ahora, quien)
@@ -138,15 +146,27 @@ def exigir_usuario(request: Request) -> Identidad | None:
     return quien
 
 
+def olvidar_sesiones(usuario_id: str, resp: Response) -> None:
+    """Saca de la caché las sesiones de una persona y borra su cookie."""
+    for token, (_, quien) in list(_CACHE_SESIONES.items()):
+        if quien.usuario_id == usuario_id:
+            _CACHE_SESIONES.pop(token, None)
+    resp.delete_cookie(COOKIE)
+
+
 def _abrir_sesion(cfg: AuthConfig, quien: Identidad, resp: Response) -> bool:
     """Crea la sesión y su cookie si la persona está invitada."""
     now = _ahora_iso()
     expira = datetime.fromisoformat(now) + timedelta(days=DIAS_SESION)
     token = secrets.token_urlsafe(32)
-    with _base() as conn:
+    with abrir_base() as conn:
         if not esta_invitado(conn, quien.correo):
             return False
         crear_sesion(conn, token, quien, now, expira.isoformat())
+        try:
+            registrar_evento(conn, quien.usuario_id, "entrada", now)
+        except Exception as exc:  # noqa: BLE001  (medir no debe impedir entrar)
+            logger.warning("No se registró la entrada: %s", type(exc).__name__)
     resp.set_cookie(
         COOKIE,
         token,
@@ -203,7 +223,7 @@ def pedir_codigo(datos: PedirCodigo) -> dict[str, str]:
     """Envía un código si el correo está invitado; la respuesta no lo revela."""
     cfg = _exigir_config()
     correo = normalizar_correo(datos.correo)
-    with _base() as conn:
+    with abrir_base() as conn:
         invitado = esta_invitado(conn, correo)
     if invitado:
         try:
@@ -234,7 +254,7 @@ def salir(request: Request, resp: Response) -> dict[str, bool]:
     token = request.cookies.get(COOKIE)
     if token:
         _CACHE_SESIONES.pop(token, None)
-        with _base() as conn:
+        with abrir_base() as conn:
             borrar_sesion(conn, token)
     resp.delete_cookie(COOKIE)
     return {"ok": True}
@@ -259,7 +279,8 @@ LOGIN_HTML = """\
     .login .panel input { width: 100%; }
     .login form > div { display: grid; gap: 6px; }
     .login hr { border: none; border-top: 1px solid var(--border); }
-    .login .error-box { margin: 0; }
+    .login .error-box, .login .info-note { margin: 0; }
+    .login .info-note:empty { display: none; }
   </style>
 </head>
 <body>
@@ -267,6 +288,7 @@ LOGIN_HTML = """\
     <div class="brand">{logo_img}<h1>Mapache</h1></div>
     <div class="panel">
       <p>Oportunidades de Mercado Público según tus intereses.</p>
+      <p class="info-note" role="status">{nota}</p>
       <div id="error" class="error-box" role="alert"{error_visible}>{aviso}</div>
       <a class="btn-sec" href="/auth/google">Continuar con Google</a>
       <hr>
@@ -289,8 +311,13 @@ LOGIN_HTML = """\
         <button type="submit" class="btn-primary">Entrar</button>
         <button type="button" id="volverBtn" class="btn-sec">Usar otro correo</button>
       </form>
-      <p class="muted">Solo con invitación. Usamos tu correo únicamente
-        para identificarte.</p>
+      <p class="muted">Solo con invitación.</p>
+      <details class="muted">
+        <summary>Qué guardamos</summary>
+        <p>Tu correo, para identificarte; tus intereses y opiniones; y cuándo entras,
+          buscas o abres una ficha, para evaluar el piloto. Los datos se alojan en
+          Supabase. Puedes eliminar todo desde "Mi cuenta".</p>
+      </details>
     </div>
     <p class="source-note">Fuente: Dirección ChileCompra</p>
   </main>
@@ -358,4 +385,9 @@ def pagina_login(aviso: str | None) -> str:
     """Página de acceso; un aviso desconocido se ignora."""
     texto = AVISOS.get(aviso or "", "")
     visible = ' style="display:block"' if texto else ""
-    return LOGIN_HTML.replace("{error_visible}", visible).replace("{aviso}", texto)
+    nota = ELIMINADA if aviso == "eliminada" else ""
+    return (
+        LOGIN_HTML.replace("{error_visible}", visible)
+        .replace("{aviso}", texto)
+        .replace("{nota}", nota)
+    )

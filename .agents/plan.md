@@ -51,12 +51,14 @@ Por fases: no empezar una sin aprobar la anterior.
 - [x] **F1 Requisitos y diseño**: aprobado el 2026-12-12.
 - [x] **F2 Mis intereses**: rubros, palabras, región y monto, conteo inmediato y "Limpiar
   todo". Probado por el usuario el 2026-12-12.
-- [ ] **F3 Cuentas**:
+- [x] **F3 Cuentas**:
   - [x] F3a: entrar y salir, solo invitados. Google probado con credenciales reales el
     2026-12-12. El código por correo está construido, pero su prueba real pasa a F4.
-  - [ ] F3b: intereses por usuario, opiniones, eventos y eliminar cuenta.
+  - [x] F3b: intereses por usuario, opiniones, eventos y eliminar cuenta. Migración
+    `20261214000000` aplicada; probado por el usuario en Supabase el 2026-12-12.
 - [ ] **F4 Publicación**: hosting, HTTPS y corridas puntuales. Antes de publicar: Turnstile,
   SMTP propio, plantillas de Supabase con `{{ .Token }}` y prueba real del código por correo.
+  Revisar: quien entra con Google sin invitación es rechazado, pero queda en `auth.users`.
 - [ ] **F5 Avisos por usuario**: correo, con la tabla `notifications`.
 - [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas.
 
