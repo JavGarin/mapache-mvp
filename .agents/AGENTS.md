@@ -1,7 +1,7 @@
 # AGENTS.md — Punto de entrada (léeme primero)
 
 **mapache**: monitor de compras públicas (Mercado Público / ChileCompra).
-1. Job programado (GitHub Actions, 11:00 y 23:00 UTC) que notifica licitaciones nuevas a
+1. Job programado (GitHub Actions, 11:17 y 23:17 UTC) que notifica licitaciones nuevas a
    Telegram.
 2. Web UI local (FastAPI) para consultar Licitaciones y Compra Ágil v2.
 

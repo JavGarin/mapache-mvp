@@ -47,7 +47,7 @@ Esto almacena las licitaciones activas coincidentes en la base de datos (Supabas
 
 ## Ejecución Programada y Logs
 
-- El workflow corre automáticamente cada 12 horas, 11:00 y 23:00 UTC (`0 11,23 * * *`).
+- El workflow corre automáticamente cada 12 horas, 11:17 y 23:17 UTC (`17 11,23 * * *`).
 - El estado (avisos enviados) y el catálogo completo de licitaciones viven en Supabase.
 - Para inspeccionar el resultado, ir a la pestaña **Actions**, abrir la ejecución deseada y desplegar el paso **Ejecutar bot**. En los logs se detallan licitaciones obtenidas, coincidencias y total de mensajes enviados.
 

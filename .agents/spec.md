@@ -1,11 +1,11 @@
 # Spec — Versión Vigente (MVP + Web UI)
 
 ## Objetivo
-1. **Canal Telegram**: Recibir cada 12 h (11:00 y 23:00 UTC) **todas** las licitaciones **nuevas** (estado Publicada) que coincidan con desarrollo informático, consultoría TI y soluciones web. Si no hay nuevas, no se envía nada. En la misma corrida, las **Compras Ágiles** nuevas que coinciden con `compra_agil.include`/`exclude` (abiertas, con enlace a su ficha pública), en mensajes aparte "Mapache: N Compras Ágiles nuevas". La primera sincronización de Compra Ágil solo siembra (no envía).
+1. **Canal Telegram**: Recibir cada 12 h (11:17 y 23:17 UTC) **todas** las licitaciones **nuevas** (estado Publicada) que coincidan con desarrollo informático, consultoría TI y soluciones web. Si no hay nuevas, no se envía nada. En la misma corrida, las **Compras Ágiles** nuevas que coinciden con `compra_agil.include`/`exclude` (abiertas, con enlace a su ficha pública), en mensajes aparte "Mapache: N Compras Ágiles nuevas". La primera sincronización de Compra Ágil solo siembra (no envía).
 2. **Canal Web Local**: Interfaz FastAPI interactiva en `127.0.0.1:8000` con dos pestañas independientes ("Licitaciones" y "Compra Ágil"), filtros en tiempo real, cálculo de cierre en horario de Chile y enlace/copiado rápido.
 
 ## Flujo Pipeline Telegram (Automático)
-cron 12 h (11:00, 23:00 UTC) → `GET licitaciones.json?estado=activas&ticket=$MP_TICKET`
+cron 12 h (11:17, 23:17 UTC) → `GET licitaciones.json?estado=activas&ticket=$MP_TICKET`
 → guardar el catálogo completo en `items` (ingesta central; no en dry-run)
 → filtrar por keywords sobre `Nombre` (`include` y `exclude` de raíz en `config.yaml`)
 → descartar IDs ya presentes en `sent(code)` (1 consulta; Supabase o SQLite)
