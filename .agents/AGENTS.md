@@ -8,6 +8,7 @@
 ## Qué leer y cuándo
 - Siempre: este archivo y `guardrails.md` (seguridad y términos de la API).
 - Para la tarea: `plan.md` (qué hacer) y `spec.md` (cómo debe comportarse).
+- Solo si trabajas en el bloque F: `piloto.md` (requisitos y diseño del piloto).
 - Solo si tocas Compra Ágil: `compra_agil.md` (estructura real de la API v2).
 - `progress.md`: solo las últimas entradas; agrega la tuya al cerrar.
 

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 import mapache.web as web_module
 from mapache.client import Licitacion
 from mapache.compra_agil import CompraAgil
-from mapache.config import CompraAgilConfig
+from mapache.config import CompraAgilConfig, ConfigError, Perfil
 from mapache.store import open_db, upsert_compras_agiles, upsert_licitaciones
 from mapache.web import app, format_cierre_info, format_santiago_now
 
@@ -149,13 +149,13 @@ def test_format_santiago_now() -> None:
 
 
 def test_index_html_renders() -> None:
-    """GET / responde 200 con HTML, título Mapache, botón Buscar y filtro."""
+    """GET / responde 200 con HTML, título Mapache, botón Actualizar y filtro."""
     client = TestClient(app)
     resp = client.get("/")
     assert resp.status_code == 200
     assert "text/html" in resp.headers["content-type"]
     assert "Mapache" in resp.text
-    assert "Buscar" in resp.text
+    assert "Actualizar" in resp.text
     assert "filterInput" in resp.text
     assert "Copiar enlace" in resp.text
     assert "pixelated" in resp.text
@@ -182,6 +182,11 @@ def _make_cfg_mock(
     mock_cfg.exclude = []
     mock_cfg.mp_ticket = ""
     mock_cfg.compra_agil = ca_cfg or _DEFAULT_CA_CFG
+    ca = mock_cfg.compra_agil
+    mock_cfg.perfiles = [
+        Perfil("Informática", mock_cfg.include, [], ca.include, ca.exclude),
+        Perfil("Oficina", ["resma"], ["web"], ["silla"], []),
+    ]
     return mock_cfg
 
 
@@ -294,3 +299,127 @@ def test_index_incluye_atribucion_chilecompra() -> None:
 def test_sin_constantes_muertas_de_refresco() -> None:
     """No existe un refresco forzado: la caché TTL es el único límite."""
     assert not hasattr(web_module, "FORCE_REFRESH_MIN_INTERVAL")
+
+
+def _con_intereses(**intereses: object) -> dict:
+    resp = TestClient(app).post("/api/search", json=intereses)
+    assert resp.status_code == 200
+    return resp.json()
+
+
+def _codigos(data: dict) -> tuple[list[str], list[str]]:
+    return tuple(
+        [it["code"] for it in data[fuente]["items"]]
+        for fuente in ("licitaciones", "compra_agil")
+    )
+
+
+def test_search_sin_intereses_usa_el_rubro_principal(connect_mock: MagicMock) -> None:
+    assert _codigos(_buscar()) == _codigos(_con_intereses(rubros=["Informática"]))
+
+
+def test_search_filtra_ambas_fuentes_por_rubro(connect_mock: MagicMock) -> None:
+    """Cambiar intereses refiltra lo ya leído: no vuelve a la base."""
+    _buscar()
+    assert _codigos(_con_intereses(rubros=["Oficina"])) == (["L-OTRO"], ["5678-CA"])
+    assert connect_mock.call_count == 1
+
+
+def test_search_suma_rubros_y_palabras_propias(connect_mock: MagicMock) -> None:
+    lic, ca = _codigos(_con_intereses(rubros=["Oficina"], incluir=["plataforma"]))
+    assert lic == ["L-HOY", "L-OTRO"]
+    assert ca == ["5678-CA"]
+
+
+def test_search_excluir_se_aplica_a_todo(connect_mock: MagicMock) -> None:
+    lic, _ = _codigos(
+        _con_intereses(rubros=["Informática", "Oficina"], excluir=["Papel", "futura"])
+    )
+    assert lic == ["L-HOY", "L-SINFECHA"]
+
+
+def test_search_exclusion_de_un_rubro_no_afecta_a_otro(
+    connect_mock: MagicMock,
+) -> None:
+    """'Oficina' excluye 'web', pero 'Informática' la sigue encontrando."""
+    lic, _ = _codigos(_con_intereses(rubros=["Informática", "Oficina"]))
+    assert "L-HOY" in lic
+
+
+def test_search_intereses_vacios_no_devuelve_nada(connect_mock: MagicMock) -> None:
+    data = _con_intereses(rubros=[], incluir=["  "])
+    assert _codigos(data) == ([], [])
+    assert data["licitaciones"]["total"] == 4
+
+
+def test_search_rubro_retirado_se_ignora(connect_mock: MagicMock) -> None:
+    """Un rubro guardado en el navegador puede ya no existir en config.yaml."""
+    assert _codigos(_con_intereses(rubros=["Nada", "Oficina"]))[0] == ["L-OTRO"]
+
+
+def test_search_region_y_monto_solo_filtran_compra_agil(
+    connect_mock: MagicMock,
+) -> None:
+    """Sin región o monto informados, la Compra Ágil se conserva: no se pierde."""
+    base = {"rubros": ["Informática", "Oficina"]}
+    todo = _codigos(_con_intereses(**base))
+    assert todo[1] == ["1234-CA", "5678-CA"]  # 5678-CA no trae región ni monto
+
+    maule = _codigos(_con_intereses(**base, regiones=["Región del Maule"]))
+    assert maule == todo
+    otra = _codigos(_con_intereses(**base, regiones=["Región de Atacama"]))
+    assert otra == (todo[0], ["5678-CA"])
+
+    assert _codigos(_con_intereses(**base, monto_min=1500000)) == todo
+    assert _codigos(_con_intereses(**base, monto_min=1500001))[1] == ["5678-CA"]
+
+
+@pytest.mark.parametrize(
+    "intereses",
+    [
+        {"incluir": ["a"] * 51},
+        {"incluir": ["a" * 81]},
+        {"monto_min": -1},
+        {"rubros": "Oficina"},
+    ],
+)
+def test_search_rechaza_intereses_fuera_de_limite(
+    connect_mock: MagicMock, intereses: dict
+) -> None:
+    resp = TestClient(app).post("/api/search", json=intereses)
+    assert resp.status_code == 422
+    connect_mock.assert_not_called()
+
+
+def test_opciones_lista_rubros_y_regiones_presentes(connect_mock: MagicMock) -> None:
+    resp = TestClient(app).get("/api/opciones")
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "rubros": ["Informática", "Oficina"],
+        "regiones": ["Región del Maule"],
+    }
+
+
+def test_search_config_invalida_explica_el_error() -> None:
+    with patch("mapache.web.load_config", side_effect=ConfigError("perfil sin nombre")):
+        resp = TestClient(app).post("/api/search")
+    assert resp.status_code == 500
+    assert resp.json()["detail"] == "perfil sin nombre"
+
+
+def test_index_tiene_mis_intereses_accesible() -> None:
+    """Cada campo tiene etiqueta y los resultados se anuncian al cambiar."""
+    html = TestClient(app).get("/").text
+    assert "Mis intereses" in html
+    for campo in ("incluirInput", "excluirInput", "montoInput", "filterInput"):
+        assert f'for="{campo}"' in html
+        assert f'id="{campo}"' in html
+    assert 'aria-live="polite"' in html
+    assert 'role="alert"' in html
+    assert "outline: none" not in html
+
+
+def test_index_tiene_boton_para_limpiar_intereses() -> None:
+    html = TestClient(app).get("/").text
+    assert 'id="limpiarBtn"' in html
+    assert "Limpiar todo" in html

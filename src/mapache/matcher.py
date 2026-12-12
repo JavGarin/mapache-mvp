@@ -15,6 +15,7 @@ import unicodedata
 from functools import lru_cache
 
 
+@lru_cache(maxsize=32768)  # los mismos nombres se comparan con cada rubro
 def normalize(text: str) -> str:
     """Normaliza texto a minúsculas sin tildes ni puntuación.
 

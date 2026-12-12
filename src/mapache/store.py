@@ -229,6 +229,8 @@ class ItemGuardado:
     cierre: datetime | None
     url: str
     datos: str = ""  # "organismo · región · $monto"; vacío si no hay
+    region: str | None = None
+    monto_clp: int | None = None
 
 
 @dataclass(frozen=True)
@@ -269,9 +271,15 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
     return Catalogo(
         items=[
             ItemGuardado(
-                code, nombre, _a_datetime(cierre), url or "", linea_datos(*datos)
+                code,
+                nombre,
+                _a_datetime(cierre),
+                url or "",
+                linea_datos(organismo, region, monto),
+                region,
+                monto,
             )
-            for code, nombre, cierre, url, *datos in rows
+            for code, nombre, cierre, url, organismo, region, monto in rows
         ],
         actualizado=_a_datetime(ultimo),
     )
