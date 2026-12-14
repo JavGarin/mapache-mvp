@@ -210,6 +210,8 @@ def test_cookie_segura_con_https(
     cliente: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MAPACHE_URL", "https://mapache.example")
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "sitio-1")
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "secreta-t")
     assert "Secure" in _entrar(cliente).headers["set-cookie"]
 
 
@@ -344,6 +346,7 @@ def test_publicada_sin_turnstile_solo_ofrece_google(publicada: TestClient) -> No
         resp = publicada.post("/auth/codigo", json={"correo": "ana@pyme.cl"})
     assert resp.status_code == 404
     enviar.assert_not_called()
+    assert _entrar(publicada).status_code == 404  # tampoco sirve probar códigos
 
 
 def test_pagina_con_turnstile(con_turnstile: TestClient) -> None:

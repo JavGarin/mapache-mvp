@@ -1260,6 +1260,24 @@ def search(
     }
 
 
+def exigir_publicable() -> None:
+    """Para Vercel, que no pasa por ``main``: sin protección, no arranca.
+
+    El código por correo queda fuera: su límite de intentos vive en la memoria de
+    un proceso y Vercel puede usar varios.
+    """
+    cfg = leer_auth_config()
+    if cfg is None or not cfg.segura:
+        raise ConfigError(
+            "Publicar la web requiere SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY y "
+            "MAPACHE_URL con https://."
+        )
+    if not os.environ.get("DATABASE_URL", "").strip():
+        raise ConfigError("Publicar la web requiere DATABASE_URL (Supabase).")
+    if cfg.con_correo:
+        raise ConfigError("En Vercel aún no se admite TURNSTILE: entra solo Google.")
+
+
 def _direccion() -> tuple[str, int]:
     """Host y puerto: abierta a la red solo con login, HTTPS y base remota."""
     cfg = leer_auth_config()

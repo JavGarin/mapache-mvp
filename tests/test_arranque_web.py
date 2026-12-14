@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import runpy
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 import uvicorn
 
 import mapache.web as web
+from mapache.config import ConfigError
 
 
 @pytest.fixture()
@@ -68,3 +72,46 @@ def test_publicada_incompleta_no_arranca(
     assert variable.split("_")[0] in str(exc.value)
     assert "s3creta" not in str(exc.value)
     run.assert_not_called()
+
+
+# --- Vercel: carga ``app.py`` sin pasar por ``main`` -------------------------
+
+RAIZ = Path(__file__).parent.parent
+
+
+def _cargar_vercel() -> dict[str, object]:
+    return runpy.run_path(str(RAIZ / "app.py"))
+
+
+def test_vercel_publica_la_misma_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    _publicar(monkeypatch)
+    assert _cargar_vercel()["app"] is web.app
+
+
+@pytest.mark.parametrize(
+    ("variable", "valor"),
+    [
+        ("SUPABASE_URL", ""),
+        ("DATABASE_URL", ""),
+        ("MAPACHE_URL", ""),  # sin ella sería una web local, sin protección
+        ("MAPACHE_URL", "http://mapache.example"),
+        ("TURNSTILE_SITE_KEY", "sitio"),
+    ],
+)
+def test_vercel_incompleta_no_arranca(
+    monkeypatch: pytest.MonkeyPatch, variable: str, valor: str
+) -> None:
+    _publicar(monkeypatch)
+    monkeypatch.setenv(variable, valor)
+    if variable == "TURNSTILE_SITE_KEY":  # correo activo: aún no en Vercel
+        monkeypatch.setenv("TURNSTILE_SECRET_KEY", "secreta")
+    with pytest.raises(ConfigError) as exc:
+        _cargar_vercel()
+    assert variable.split("_")[0] in str(exc.value)
+    assert "s3creta" not in str(exc.value)
+
+
+def test_vercel_corre_junto_a_la_base() -> None:
+    """Supabase está en São Paulo (sa-east-1); Vercel usa Washington por defecto."""
+    datos = json.loads((RAIZ / "vercel.json").read_text(encoding="utf-8"))
+    assert datos["regions"] == ["gru1"]

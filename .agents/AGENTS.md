@@ -35,6 +35,7 @@ tests/            # espeja src/; fixtures en tests/fixtures; archivos solo en tm
 supabase/migrations/  # esquema PostgreSQL versionado (aplicar antes de desplegar)
                       # nombre = versión que registra Supabase al aplicarla (list_migrations)
 scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms, probe) e invitar
+app.py · vercel.json  # entrada y región de Vercel
 config.yaml       # keywords y parámetros (versionado) · .env → secretos (ignorado)
 .github/workflows/run.yml   # cron Telegram
 .github/workflows/ci.yml    # verify.sh en cada push/PR

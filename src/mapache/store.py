@@ -133,6 +133,8 @@ def connect(database_url: str, sqlite_path: Path) -> Conn:
         return psycopg.connect(
             database_url,
             connect_timeout=10,
+            # El pooler en modo transacción (Vercel) no admite sentencias preparadas.
+            prepare_threshold=None,
             keepalives=1,
             keepalives_idle=30,
             keepalives_interval=10,

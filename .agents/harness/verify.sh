@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 PY="${PYTHON:-python}"
-PATHS=(src tests scripts)
+PATHS=(src tests scripts app.py)
 
 # Instala solo si falta algo; si la instalación falla, el script falla.
 if ! "$PY" -c "import mapache, pytest, ruff" 2>/dev/null; then
