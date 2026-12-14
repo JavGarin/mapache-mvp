@@ -58,9 +58,9 @@ Por fases: no empezar una sin aprobar la anterior.
     `20261214000000` aplicada; probado por el usuario en Supabase el 2026-12-12.
 - [ ] **F4 Publicación**: hosting, HTTPS y corridas puntuales.
   - [x] F4a: Turnstile en el formulario de correo y arranque seguro publicado (`spec.md`).
-  - [ ] F4b: publicar en Vercel gratuito (elegido por el usuario el 2026-12-14), solo con Google y
-    sin dominio propio. Código listo (`app.py`, `vercel.json`). Falta: crear el proyecto, sus
-    variables y la dirección de vuelta en Supabase. El plan gratuito es solo para uso no
+  - [x] F4b: publicar en Vercel gratuito (elegido por el usuario el 2026-12-14), solo con Google y
+    sin dominio propio. En https://mapacheapp-three.vercel.app;
+    el usuario entró con Google desde el computador y el teléfono. El plan gratuito es solo para uso no
     comercial: pasar a uno de pago antes de cobrar.
   - [ ] F4c: corridas puntuales (decidir tras la revisión del 2026-12-15).
   - [ ] F4d: código por correo con Supabase Auth (open source, MIT; evaluado el 2026-12-14
