@@ -246,3 +246,10 @@ def test_privacidad_antes_de_entrar_y_aviso_al_eliminar(db: Path) -> None:
     html = TestClient(web.app).get("/", params={"aviso": "eliminada"}).text
     assert "Qué guardamos" in html
     assert "Tu cuenta y tus datos fueron eliminados." in html
+
+
+def test_mi_cuenta_va_bajo_mis_intereses(ana: TestClient) -> None:
+    """Al final de la página no se veía sin recorrer todos los resultados."""
+    html = ana.get("/").text
+    orden = [html.index(f'id="{x}"') for x in ("intereses", "miCuenta", "conteo")]
+    assert orden == sorted(orden)

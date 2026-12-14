@@ -453,6 +453,8 @@ _HTML_BODY = """\
       </form>
     </details>
 
+    {mi_cuenta}
+
     <div class="pie busqueda">
       <p id="conteo" class="conteo" role="status" aria-live="polite"></p>
       <button id="searchBtn" type="button" class="btn-sec"
@@ -492,7 +494,6 @@ _HTML_BODY = """\
         <div id="resultsCA"></div>
       </div>
     </section>
-    {mi_cuenta}
     </main>
     <footer><p class="source-note">Fuente: Dirección ChileCompra</p></footer>
   </div>"""
