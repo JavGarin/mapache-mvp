@@ -8,15 +8,17 @@ from __future__ import annotations
 import logging
 import os
 import secrets
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
+from html import escape
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -31,6 +33,7 @@ from mapache.auth import (
     nuevo_pkce,
     url_google,
     verificar_codigo,
+    verificar_humano,
 )
 from mapache.config import ConfigError
 from mapache.cuentas import (
@@ -50,6 +53,8 @@ COOKIE = "mapache_sesion"
 COOKIE_PKCE = "mapache_pkce"
 DIAS_SESION = 30
 CACHE_SEGUNDOS = 60  # lo que puede tardar en cortarse una invitación retirada
+MAX_INTENTOS = 5  # códigos que se pueden probar por correo en cada ventana
+VENTANA_INTENTOS = 900
 NO_INVITADO = "Ese correo no tiene invitación. Pídela a quien te habló de Mapache."
 
 ELIMINADA = "Tu cuenta y tus datos fueron eliminados."
@@ -62,6 +67,10 @@ AVISOS = {
 # token → (instante monotónico de lectura, persona)
 _CACHE_SESIONES: dict[str, tuple[float, Identidad]] = {}
 
+# correo → instantes de los códigos probados. En memoria: la web es un solo proceso.
+_INTENTOS: dict[str, list[float]] = {}
+_CANDADO = threading.Lock()
+
 Correo = Annotated[
     str, Field(max_length=254, pattern=r"^\s*[^@\s]+@[^@\s]+\.[^@\s]{2,}\s*$")
 ]
@@ -71,11 +80,13 @@ class PedirCodigo(BaseModel):
     """Solicitud de un código por correo."""
 
     correo: Correo
+    humano: Annotated[str, Field(max_length=2048)] = ""  # ficha de Turnstile
 
 
-class VerificarCodigo(PedirCodigo):
+class VerificarCodigo(BaseModel):
     """Código recibido por correo."""
 
+    correo: Correo
     codigo: Annotated[str, Field(pattern=r"^[0-9]{6,10}$")]
 
 
@@ -218,31 +229,70 @@ def volver_de_google(request: Request, code: str = "") -> Response:
     return resp
 
 
+def _enviar(cfg: AuthConfig, correo: str) -> None:
+    """Envía el código; un fallo solo se registra, sin el correo."""
+    try:
+        enviar_codigo(cfg, correo)
+    except AuthError as exc:
+        logger.warning("No se envió el código: %s", exc)
+
+
 @router.post("/codigo")
-def pedir_codigo(datos: PedirCodigo) -> dict[str, str]:
-    """Envía un código si el correo está invitado; la respuesta no lo revela."""
+def pedir_codigo(datos: PedirCodigo, tareas: BackgroundTasks) -> dict[str, str]:
+    """Envía un código si el correo está invitado; la respuesta no lo revela.
+
+    Se envía después de responder: ni la demora ni un error delatan la invitación.
+    """
     cfg = _exigir_config()
+    if not cfg.con_correo:
+        raise HTTPException(status_code=404, detail="Entra con Google.")
+    try:
+        # Antes de mirar la invitación: así la respuesta tampoco la revela.
+        verificar_humano(cfg, datos.humano)
+    except AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     correo = normalizar_correo(datos.correo)
     with abrir_base() as conn:
         invitado = esta_invitado(conn, correo)
     if invitado:
-        try:
-            enviar_codigo(cfg, correo)
-        except AuthError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from None
+        tareas.add_task(_enviar, cfg, correo)
     return {"mensaje": "Si tu correo tiene invitación, te llegará un código."}
+
+
+def _contar_intento(correo: str) -> None:
+    """Anota un intento; 429 si el correo agotó los suyos.
+
+    Se cuenta antes de consultar, para que no sirva probar códigos en paralelo.
+    """
+    ahora = time.monotonic()
+    with _CANDADO:
+        for otro, instantes in list(_INTENTOS.items()):
+            if ahora - instantes[-1] >= VENTANA_INTENTOS:
+                del _INTENTOS[otro]
+        previos = _INTENTOS.get(correo, [])
+        vigentes = [t for t in previos if ahora - t < VENTANA_INTENTOS]
+        if len(vigentes) >= MAX_INTENTOS:
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiados intentos. Espera 15 minutos o entra con Google.",
+            )
+        _INTENTOS[correo] = [*vigentes, ahora]
 
 
 @router.post("/verificar")
 def entrar_con_codigo(datos: VerificarCodigo, resp: Response) -> dict[str, bool]:
     """Cambia el código por una sesión."""
     cfg = _exigir_config()
+    correo = normalizar_correo(datos.correo)
+    _contar_intento(correo)
     try:
-        quien = verificar_codigo(cfg, normalizar_correo(datos.correo), datos.codigo)
+        quien = verificar_codigo(cfg, correo, datos.codigo)
     except CodigoInvalido as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except AuthError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
+    with _CANDADO:
+        _INTENTOS.pop(correo, None)
     if not _abrir_sesion(cfg, quien, resp):
         raise HTTPException(status_code=403, detail=NO_INVITADO)
     return {"ok": True}
@@ -272,6 +322,7 @@ LOGIN_HTML = """\
     .login { max-width: 400px; }
     .login .brand { justify-content: center; margin-bottom: 20px; }
     .login .panel { display: grid; gap: 16px; padding: 24px; }
+    .login #porCorreo:not([hidden]) { display: grid; gap: 16px; }
     .login form { margin: 0; }
     .login a.btn-sec, .login button { width: 100%; text-align: center; }
     .login a.btn-sec { text-decoration: none; font-weight: 600; padding: 10px; }
@@ -281,6 +332,8 @@ LOGIN_HTML = """\
     .login hr { border: none; border-top: 1px solid var(--border); }
     .login .error-box, .login .info-note { margin: 0; }
     .login .info-note:empty { display: none; }
+    /* Turnstile mide 300 px como mínimo. */
+    @media (max-width: 400px) { .login .panel { padding: 24px 12px; } }
   </style>
 </head>
 <body>
@@ -291,6 +344,7 @@ LOGIN_HTML = """\
       <p class="info-note" role="status">{nota}</p>
       <div id="error" class="error-box" role="alert"{error_visible}>{aviso}</div>
       <a class="btn-sec" href="/auth/google">Continuar con Google</a>
+      <div id="porCorreo"{correo_oculto}>
       <hr>
       <form id="correoForm">
         <div>
@@ -302,15 +356,20 @@ LOGIN_HTML = """\
       </form>
       <form id="codigoForm" hidden>
         <p id="mensaje" role="status"></p>
+        <p class="muted">Puede tardar un minuto.
+          Revisa también el correo no deseado.</p>
         <div>
           <label for="codigoInput">Código</label>
           <input type="text" id="codigoInput" inputmode="numeric" required
-                 autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10"
+                 autocomplete="one-time-code" pattern="[0-9]{6,10}"
                  title="Solo los números del código">
         </div>
         <button type="submit" class="btn-primary">Entrar</button>
+        <button type="button" id="reenviarBtn" class="btn-sec">Reenviar código</button>
         <button type="button" id="volverBtn" class="btn-sec">Usar otro correo</button>
       </form>
+      {turnstile}
+      </div>
       <p class="muted">Solo con invitación.</p>
       <details class="muted">
         <summary>Qué guardamos</summary>
@@ -321,6 +380,7 @@ LOGIN_HTML = """\
     </div>
     <p class="source-note">Fuente: Dirección ChileCompra</p>
   </main>
+  {turnstile_script}
   <script>
     function $(id) { return document.getElementById(id); }
 
@@ -329,8 +389,7 @@ LOGIN_HTML = """\
       $('error').style.display = texto ? 'block' : 'none';
     }
 
-    async function enviar(form, url, datos) {
-      var btn = form.querySelector('[type=submit]');
+    async function enviar(btn, url, datos) {
       btn.disabled = true;
       mostrarError('');
       try {
@@ -351,23 +410,56 @@ LOGIN_HTML = """\
       return null;
     }
 
-    $('correoForm').onsubmit = async function(ev) {
-      ev.preventDefault();
-      var data = await enviar(this, '/auth/codigo', {correo: $('correoInput').value});
+    var espera;
+
+    // Supabase acepta un envío por minuto a cada correo.
+    function esperarReenvio() {
+      var quedan = 60;
+      clearInterval(espera);
+      function pintar() {
+        $('reenviarBtn').disabled = quedan > 0;
+        $('reenviarBtn').textContent = quedan > 0
+          ? 'Reenviar código (en ' + quedan + ' s)' : 'Reenviar código';
+        if (quedan-- <= 0) clearInterval(espera);
+      }
+      pintar();
+      espera = setInterval(pintar, 1000);
+    }
+
+    async function pedirCodigo(btn) {
+      var ficha = document.querySelector('[name=cf-turnstile-response]');
+      var data = await enviar(btn, '/auth/codigo', {
+        correo: $('correoInput').value, humano: ficha ? ficha.value : ''
+      });
+      // Cada ficha sirve una sola vez.
+      if (window.turnstile) window.turnstile.reset();
       if (!data) return;
       $('correoForm').hidden = true;
       $('codigoForm').hidden = false;
       $('mensaje').textContent = data.mensaje;
       $('codigoInput').value = '';
       $('codigoInput').focus();
+      esperarReenvio();
+    }
+
+    $('correoForm').onsubmit = function(ev) {
+      ev.preventDefault();
+      pedirCodigo(this.querySelector('[type=submit]'));
     };
+
+    $('reenviarBtn').onclick = function() { pedirCodigo(this); };
 
     $('codigoForm').onsubmit = async function(ev) {
       ev.preventDefault();
-      var data = await enviar(this, '/auth/verificar', {
+      var data = await enviar(this.querySelector('[type=submit]'), '/auth/verificar', {
         correo: $('correoInput').value, codigo: $('codigoInput').value.trim()
       });
       if (data) location.replace('/');
+    };
+
+    // Al pegar "123 456" quedan solo los números.
+    $('codigoInput').oninput = function() {
+      this.value = this.value.replace(/[^0-9]/g, '').slice(0, 10);
     };
 
     $('volverBtn').onclick = function() {
@@ -381,8 +473,20 @@ LOGIN_HTML = """\
 </html>"""
 
 
-def pagina_login(aviso: str | None) -> str:
+TURNSTILE_HTML = """<div>
+          <div class="cf-turnstile" data-sitekey="{sitio}" data-language="es"
+               data-size="flexible"></div>
+          <p class="muted">Cloudflare comprueba que no eres un robot.</p>
+        </div>"""
+TURNSTILE_SCRIPT = (
+    '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"'
+    " async defer></script>"
+)
+
+
+def pagina_login(cfg: AuthConfig, aviso: str | None) -> str:
     """Página de acceso; un aviso desconocido se ignora."""
+    sitio = escape(cfg.turnstile_sitio)
     texto = AVISOS.get(aviso or "", "")
     visible = ' style="display:block"' if texto else ""
     nota = ELIMINADA if aviso == "eliminada" else ""
@@ -390,4 +494,7 @@ def pagina_login(aviso: str | None) -> str:
         LOGIN_HTML.replace("{error_visible}", visible)
         .replace("{aviso}", texto)
         .replace("{nota}", nota)
+        .replace("{correo_oculto}", "" if cfg.con_correo else " hidden")
+        .replace("{turnstile}", TURNSTILE_HTML.format(sitio=sitio) if sitio else "")
+        .replace("{turnstile_script}", TURNSTILE_SCRIPT if sitio else "")
     )

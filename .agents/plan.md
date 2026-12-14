@@ -56,8 +56,15 @@ Por fases: no empezar una sin aprobar la anterior.
     2026-12-12. El código por correo está construido, pero su prueba real pasa a F4.
   - [x] F3b: intereses por usuario, opiniones, eventos y eliminar cuenta. Migración
     `20261214000000` aplicada; probado por el usuario en Supabase el 2026-12-12.
-- [ ] **F4 Publicación**: hosting, HTTPS y corridas puntuales. Antes de publicar: Turnstile,
-  SMTP propio, plantillas de Supabase con `{{ .Token }}` y prueba real del código por correo.
+- [ ] **F4 Publicación**: hosting, HTTPS y corridas puntuales.
+  - [x] F4a: Turnstile en el formulario de correo y arranque seguro publicado (`spec.md`).
+  - [ ] F4b: elegir hosting y dominio; publicar entrando solo con Google.
+  - [ ] F4c: corridas puntuales (decidir tras la revisión del 2026-12-15).
+  - [ ] F4d: código por correo con Supabase Auth (open source, MIT; evaluado el 2026-12-14
+    frente a Keycloak, ZITADEL y Ory Kratos, que exigen operar otro servidor). Reenvío,
+    respuesta uniforme, SMTP (Gmail, para probar) y plantillas: hechos. Probado con un correo real
+    el 2026-12-14, con usuario existente y nuevo. Falta, al publicar: claves de Turnstile y SMTP
+    con dominio propio.
   Revisar: quien entra con Google sin invitación es rechazado, pero queda en `auth.users`.
 - [ ] **F5 Avisos por usuario**: correo, con la tabla `notifications`.
 - [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas.

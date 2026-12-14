@@ -10,7 +10,7 @@ import base64
 import hashlib
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -20,6 +20,8 @@ from mapache.config import ConfigError
 
 TIMEOUT = 10
 URL_LOCAL = "http://127.0.0.1:8000"
+URL_TURNSTILE = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+NO_HUMANO = "No se pudo comprobar que no eres un robot. Intenta de nuevo."
 
 
 class AuthError(Exception):
@@ -37,11 +39,18 @@ class AuthConfig:
     url: str
     clave: str
     base_url: str
+    turnstile_sitio: str = ""
+    turnstile_secreto: str = field(default="", repr=False)
 
     @property
     def segura(self) -> bool:
         """Si la web se sirve por HTTPS (cookies ``Secure``)."""
         return self.base_url.startswith("https://")
+
+    @property
+    def con_correo(self) -> bool:
+        """Si se ofrece el código por correo: publicada, solo con Turnstile."""
+        return not self.segura or bool(self.turnstile_sitio)
 
 
 @dataclass(frozen=True)
@@ -59,7 +68,15 @@ def leer_auth_config() -> AuthConfig | None:
     """
     url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
     clave = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "").strip()
+    base = os.environ.get("MAPACHE_URL", "").strip().rstrip("/") or URL_LOCAL
+    partes = urlsplit(base)
+    local = partes.hostname in ("127.0.0.1", "localhost")
     if not url and not clave:
+        if not local:
+            raise ConfigError(
+                "MAPACHE_URL publica la web: define también SUPABASE_URL y "
+                "SUPABASE_PUBLISHABLE_KEY para exigir login."
+            )
         return None
     if not url or not clave:
         raise ConfigError(
@@ -69,12 +86,37 @@ def leer_auth_config() -> AuthConfig | None:
         raise ConfigError(
             "SUPABASE_PUBLISHABLE_KEY contiene una clave secreta; usa la publicable."
         )
-    base = os.environ.get("MAPACHE_URL", "").strip().rstrip("/") or URL_LOCAL
-    partes = urlsplit(base)
-    local = partes.hostname in ("127.0.0.1", "localhost")
     if partes.scheme != "https" and not (partes.scheme == "http" and local):
         raise ConfigError("MAPACHE_URL debe empezar con https:// fuera de tu equipo.")
-    return AuthConfig(url, clave, base)
+    sitio = os.environ.get("TURNSTILE_SITE_KEY", "").strip()
+    secreto = os.environ.get("TURNSTILE_SECRET_KEY", "").strip()
+    if bool(sitio) != bool(secreto):
+        raise ConfigError(
+            "Turnstile a medias: define TURNSTILE_SITE_KEY y TURNSTILE_SECRET_KEY."
+        )
+    return AuthConfig(url, clave, base, sitio, secreto)
+
+
+def verificar_humano(cfg: AuthConfig, ficha: str) -> None:
+    """Comprueba la ficha de Turnstile; ante la duda, rechaza.
+
+    Sin Turnstile configurado (uso local) no hace nada.
+    """
+    if not cfg.turnstile_secreto:
+        return
+    if not ficha:
+        raise AuthError(NO_HUMANO)
+    try:
+        resp = requests.post(
+            URL_TURNSTILE,
+            data={"secret": cfg.turnstile_secreto, "response": ficha},
+            timeout=TIMEOUT,
+        )
+        datos = resp.json() if resp.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        raise AuthError(NO_HUMANO) from None
+    if not isinstance(datos, dict) or datos.get("success") is not True:
+        raise AuthError(NO_HUMANO)
 
 
 def nuevo_pkce() -> tuple[str, str]:
@@ -110,7 +152,12 @@ def canjear_codigo(cfg: AuthConfig, codigo: str, verificador: str) -> Identidad:
 
 def enviar_codigo(cfg: AuthConfig, correo: str) -> None:
     """Pide a Supabase que envíe un código de un solo uso."""
-    _post(cfg, "otp", {"email": correo, "create_user": True})
+    try:
+        _post(cfg, "otp", {"email": correo, "create_user": True})
+    except CodigoInvalido:
+        raise AuthError(
+            "Supabase rechazó el envío. Revisa el SMTP y los registros de Auth."
+        ) from None
 
 
 def verificar_codigo(cfg: AuthConfig, correo: str, codigo: str) -> Identidad:
