@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -425,3 +426,64 @@ def test_index_tiene_boton_para_limpiar_intereses() -> None:
     html = TestClient(app).get("/").text
     assert 'id="limpiarBtn"' in html
     assert "Limpiar todo" in html
+
+
+def _luminancia(color: str) -> float:
+    canales = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    r, g, b = (
+        c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in canales
+    )
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contraste(uno: str, otro: str) -> float:
+    claro, oscuro = sorted((_luminancia(uno), _luminancia(otro)), reverse=True)
+    return (claro + 0.05) / (oscuro + 0.05)
+
+
+@pytest.mark.parametrize("tema", [0, 1], ids=["claro", "oscuro"])
+def test_paleta_cumple_wcag_aa(tema: int) -> None:
+    """Contraste AA en cada par que usa la interfaz: 4,5 en texto y 3 en bordes."""
+    bloques = re.findall(r":root \{([^}]*)\}", web_module._HTML_STYLE)
+    c = dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", bloques[tema]))
+    fondos = ("bg", "card-bg", "tag-bg")
+    pares = [(t, f) for t in ("text", "text-muted", "primary") for f in fondos]
+    pares += [("on-primary", "primary"), ("on-primary", "primary-hover")]
+    pares += [("urgent-text", "urgent-bg"), ("error-text", "error-bg")]
+    assert {p: r for p in pares if (r := _contraste(c[p[0]], c[p[1]])) < 4.5} == {}
+    assert all(_contraste(c["campo"], c[f]) >= 3 for f in fondos)
+
+
+def test_index_se_puede_recorrer_con_lector_y_teclado() -> None:
+    """Región principal, salto al contenido, títulos, listas y anuncios."""
+    html = TestClient(app).get("/").text
+    assert '<a class="saltar" href="#contenido">' in html
+    assert '<main id="contenido"' in html
+    assert '<h2 class="sr-only">Resultados</h2>' in html
+    assert '<ul class="list" role="list">' in html
+    assert '<h3 class="card-title">' in html
+    assert 'id="anuncio" class="sr-only" role="status"' in html
+    assert 'id="filtrados" class="muted" role="status"' in html
+    assert "(se abre en otra pesta\u00f1a)" in html
+
+
+def test_actualizar_no_pierde_el_foco() -> None:
+    """Deshabilitar el bot\u00f3n enfocado devolv\u00eda el foco al inicio."""
+    html = TestClient(app).get("/").text
+    assert "btn.disabled = true" not in html
+    assert "aria-disabled" in html
+
+
+def test_error_de_opinion_aparece_en_la_tarjeta() -> None:
+    html = TestClient(app).get("/").text
+    assert '<p class="card-error" role="alert"></p>' in html
+
+
+def test_estilo_respeta_preferencias_y_tactil() -> None:
+    """Animaciones solo si se aceptan; controles de 44 px; contraste forzado."""
+    estilo = web_module._HTML_STYLE
+    sin_animar, animado = estilo.split("@media (prefers-reduced-motion: no-preference)")
+    assert "transition" not in sin_animar
+    assert "transition" in animado
+    assert "forced-colors: active" in estilo
+    assert "--tactil: 44px" in estilo
