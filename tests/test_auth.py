@@ -19,6 +19,7 @@ from mapache.auth import (
     nuevo_pkce,
     url_google,
     verificar_codigo,
+    verificar_humano,
 )
 from mapache.config import ConfigError
 
@@ -165,3 +166,82 @@ def test_identidad_incompleta_o_sin_confirmar_se_rechaza(data: object) -> None:
         pytest.raises(AuthError),
     ):
         canjear_codigo(CFG, "c", "v")
+
+
+# --- Publicación y Turnstile ------------------------------------------------
+
+CON_TURNSTILE = AuthConfig(
+    "https://ref.supabase.co", "k", "https://mapache.example", "sitio", "secreta-t"
+)
+
+
+def test_publicada_sin_login_es_un_error(entorno: pytest.MonkeyPatch) -> None:
+    """Olvidar las variables de Supabase no debe publicar la web abierta."""
+    entorno.setenv("MAPACHE_URL", "https://mapache.example")
+    with pytest.raises(ConfigError, match="SUPABASE"):
+        leer_auth_config()
+
+
+@pytest.mark.parametrize("sola", ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"])
+def test_turnstile_a_medias_es_un_error(entorno: pytest.MonkeyPatch, sola: str) -> None:
+    entorno.setenv("SUPABASE_URL", "https://ref.supabase.co")
+    entorno.setenv("SUPABASE_PUBLISHABLE_KEY", "k")
+    entorno.setenv(sola, "valor-t")
+    with pytest.raises(ConfigError, match="TURNSTILE") as exc:
+        leer_auth_config()
+    assert "valor-t" not in str(exc.value)
+
+
+def test_turnstile_completo_y_secreto_oculto(entorno: pytest.MonkeyPatch) -> None:
+    entorno.setenv("SUPABASE_URL", "https://ref.supabase.co")
+    entorno.setenv("SUPABASE_PUBLISHABLE_KEY", "k")
+    entorno.setenv("MAPACHE_URL", "https://mapache.example")
+    entorno.setenv("TURNSTILE_SITE_KEY", "sitio")
+    entorno.setenv("TURNSTILE_SECRET_KEY", "secreta-t")
+    cfg = leer_auth_config()
+    assert cfg == CON_TURNSTILE
+    assert "secreta-t" not in repr(cfg)
+
+
+def test_correo_publicado_exige_turnstile() -> None:
+    assert CFG.con_correo  # en el propio equipo no hace falta
+    assert CON_TURNSTILE.con_correo
+    assert not AuthConfig("https://r", "k", "https://mapache.example").con_correo
+
+
+def test_verificar_humano_acepta() -> None:
+    with patch("requests.post", return_value=_resp(data={"success": True})) as post:
+        verificar_humano(CON_TURNSTILE, "ficha")
+    assert post.call_args.args[0].startswith("https://challenges.cloudflare.com/")
+    assert post.call_args.kwargs["data"] == {
+        "secret": "secreta-t",
+        "response": "ficha",
+    }
+
+
+def test_verificar_humano_sin_turnstile_no_consulta() -> None:
+    with patch("requests.post") as post:
+        verificar_humano(CFG, "")
+    post.assert_not_called()
+
+
+def test_verificar_humano_sin_ficha_no_consulta() -> None:
+    with patch("requests.post") as post, pytest.raises(AuthError):
+        verificar_humano(CON_TURNSTILE, "")
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "efecto",
+    [
+        {"return_value": _resp(data={"success": False})},
+        {"return_value": _resp(data=["raro"])},
+        {"return_value": _resp(500, {"success": True})},
+        {"side_effect": requests.ConnectionError("secreta-t")},
+    ],
+)
+def test_verificar_humano_rechaza_ante_la_duda(efecto: dict) -> None:
+    with patch("requests.post", **efecto), pytest.raises(AuthError) as exc:
+        verificar_humano(CON_TURNSTILE, "ficha")
+    assert "secreta-t" not in str(exc.value)
+    assert exc.value.__cause__ is None

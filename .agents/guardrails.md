@@ -8,6 +8,7 @@
 - No usar el ticket de ejemplo de la documentación pública.
 - Login: usar solo la clave publicable de Supabase. El secreto de Google va directo al panel
   de Supabase. Nunca registrar tokens de sesión ni códigos de acceso.
+- `TURNSTILE_SECRET_KEY` solo en `.env` o en los secretos del hosting.
 - `DATABASE_URL` contiene la contraseña de Supabase: solo `.env` / GitHub Secrets, nunca
   en logs. Tablas con RLS activo y sin políticas; no exponer la `service_role` key.
 

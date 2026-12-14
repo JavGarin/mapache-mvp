@@ -24,7 +24,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from mapache.auth import Identidad
+from mapache.auth import Identidad, leer_auth_config
 from mapache.config import AppConfig, ConfigError, load_config, load_dotenv
 from mapache.login import (
     config_login,
@@ -1094,8 +1094,9 @@ INDEX_HTML = _HTML_HEAD + "\n" + _HTML_BODY + "\n" + _HTML_SCRIPT
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request, aviso: str | None = None) -> HTMLResponse:
     """Página principal, o la de acceso si hay login y falta la sesión."""
-    usuario = leer_usuario(request) if config_login() else None
-    pagina = INDEX_HTML if usuario or not config_login() else pagina_login(aviso)
+    cfg_login = config_login()
+    usuario = leer_usuario(request) if cfg_login else None
+    pagina = pagina_login(cfg_login, aviso) if cfg_login and not usuario else INDEX_HTML
     cuenta = (
         f'<div class="cuenta"><span class="muted">{escape(usuario.correo)}</span>'
         '<button type="button" id="salirBtn" class="btn-sec" onclick="salir()">'
@@ -1120,9 +1121,10 @@ def index(request: Request, aviso: str | None = None) -> HTMLResponse:
         .replace("{con_cuenta}", "true" if usuario else "false")
         .replace("{cuenta}", cuenta)
     )
-    return HTMLResponse(
-        html, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"}
-    )
+    headers = {"Cache-Control": "no-store", "X-Frame-Options": "DENY"}
+    if cfg_login and cfg_login.segura:
+        headers["Strict-Transport-Security"] = "max-age=31536000"
+    return HTMLResponse(html, headers=headers)
 
 
 def _catalogos() -> dict[str, Catalogo]:
@@ -1258,11 +1260,30 @@ def search(
     }
 
 
+def _direccion() -> tuple[str, int]:
+    """Host y puerto: abierta a la red solo con login, HTTPS y base remota."""
+    cfg = leer_auth_config()
+    if cfg is None or not cfg.segura:
+        return "127.0.0.1", 8000
+    if not os.environ.get("DATABASE_URL", "").strip():
+        raise ConfigError("Publicar la web requiere DATABASE_URL (Supabase).")
+    puerto = os.environ.get("PORT", "").strip() or "8000"
+    if not puerto.isdecimal():
+        raise ConfigError("PORT debe ser un número.")
+    return "0.0.0.0", int(puerto)
+
+
 def main() -> None:
     """Punto de entrada para `python -m mapache.web`."""
     import uvicorn
 
-    uvicorn.run("mapache.web:app", host="127.0.0.1", port=8000, reload=False)
+    load_dotenv()
+    try:
+        host, port = _direccion()
+    except ConfigError as exc:
+        raise SystemExit(f"No se puede iniciar la web: {exc}") from None
+    # Sin registro de accesos: la vuelta de Google trae un código en la dirección.
+    uvicorn.run("mapache.web:app", host=host, port=port, reload=False, access_log=False)
 
 
 if __name__ == "__main__":

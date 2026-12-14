@@ -244,6 +244,74 @@ def test_error_de_base_no_filtra_credenciales(
     assert "clave" not in resp.text + caplog.text
 
 
+# --- Publicada: Turnstile ---------------------------------------------------
+
+
+@pytest.fixture()
+def publicada(cliente: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("MAPACHE_URL", "https://mapache.example")
+    return cliente
+
+
+@pytest.fixture()
+def con_turnstile(publicada: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "sitio-1")
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "secreta-t")
+    return publicada
+
+
+def test_publicada_sin_turnstile_solo_ofrece_google(publicada: TestClient) -> None:
+    html = publicada.get("/").text
+    assert "Continuar con Google" in html
+    assert '<div id="porCorreo" hidden>' in html
+    assert "challenges.cloudflare.com" not in html
+    with patch.object(login, "enviar_codigo") as enviar:
+        resp = publicada.post("/auth/codigo", json={"correo": "ana@pyme.cl"})
+    assert resp.status_code == 404
+    enviar.assert_not_called()
+
+
+def test_pagina_con_turnstile(con_turnstile: TestClient) -> None:
+    resp = con_turnstile.get("/")
+    assert '<div id="porCorreo">' in resp.text
+    assert 'data-sitekey="sitio-1"' in resp.text
+    assert "challenges.cloudflare.com/turnstile/v0/api.js" in resp.text
+    assert "secreta-t" not in resp.text
+    assert "max-age" in resp.headers["strict-transport-security"]
+
+
+def test_local_sin_turnstile_ni_hsts(cliente: TestClient) -> None:
+    resp = cliente.get("/")
+    assert '<div id="porCorreo">' in resp.text
+    assert "cf-turnstile" not in resp.text.split("<script>")[0]
+    assert "strict-transport-security" not in resp.headers
+
+
+@pytest.mark.parametrize("correo", ["ana@pyme.cl", "otra@pyme.cl"])
+def test_robot_recibe_lo_mismo_con_o_sin_invitacion(
+    con_turnstile: TestClient, correo: str
+) -> None:
+    rechazo = patch.object(login, "verificar_humano", side_effect=AuthError("Robot."))
+    with rechazo, patch.object(login, "enviar_codigo") as enviar:
+        resp = con_turnstile.post("/auth/codigo", json={"correo": correo})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Robot."
+    enviar.assert_not_called()
+
+
+def test_persona_verificada_recibe_codigo(con_turnstile: TestClient) -> None:
+    with (
+        patch.object(login, "verificar_humano") as humano,
+        patch.object(login, "enviar_codigo") as enviar,
+    ):
+        resp = con_turnstile.post(
+            "/auth/codigo", json={"correo": "ana@pyme.cl", "humano": "ficha"}
+        )
+    assert resp.status_code == 200
+    assert humano.call_args.args[1] == "ficha"
+    enviar.assert_called_once()
+
+
 # --- Google -----------------------------------------------------------------
 
 

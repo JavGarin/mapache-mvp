@@ -12,6 +12,7 @@ import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
+from html import escape
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -31,6 +32,7 @@ from mapache.auth import (
     nuevo_pkce,
     url_google,
     verificar_codigo,
+    verificar_humano,
 )
 from mapache.config import ConfigError
 from mapache.cuentas import (
@@ -71,11 +73,13 @@ class PedirCodigo(BaseModel):
     """Solicitud de un código por correo."""
 
     correo: Correo
+    humano: Annotated[str, Field(max_length=2048)] = ""  # ficha de Turnstile
 
 
-class VerificarCodigo(PedirCodigo):
+class VerificarCodigo(BaseModel):
     """Código recibido por correo."""
 
+    correo: Correo
     codigo: Annotated[str, Field(pattern=r"^[0-9]{6,10}$")]
 
 
@@ -222,6 +226,13 @@ def volver_de_google(request: Request, code: str = "") -> Response:
 def pedir_codigo(datos: PedirCodigo) -> dict[str, str]:
     """Envía un código si el correo está invitado; la respuesta no lo revela."""
     cfg = _exigir_config()
+    if not cfg.con_correo:
+        raise HTTPException(status_code=404, detail="Entra con Google.")
+    try:
+        # Antes de mirar la invitación: así la respuesta tampoco la revela.
+        verificar_humano(cfg, datos.humano)
+    except AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     correo = normalizar_correo(datos.correo)
     with abrir_base() as conn:
         invitado = esta_invitado(conn, correo)
@@ -272,6 +283,7 @@ LOGIN_HTML = """\
     .login { max-width: 400px; }
     .login .brand { justify-content: center; margin-bottom: 20px; }
     .login .panel { display: grid; gap: 16px; padding: 24px; }
+    .login #porCorreo:not([hidden]) { display: grid; gap: 16px; }
     .login form { margin: 0; }
     .login a.btn-sec, .login button { width: 100%; text-align: center; }
     .login a.btn-sec { text-decoration: none; font-weight: 600; padding: 10px; }
@@ -281,6 +293,8 @@ LOGIN_HTML = """\
     .login hr { border: none; border-top: 1px solid var(--border); }
     .login .error-box, .login .info-note { margin: 0; }
     .login .info-note:empty { display: none; }
+    /* Turnstile mide 300 px como mínimo. */
+    @media (max-width: 400px) { .login .panel { padding: 24px 12px; } }
   </style>
 </head>
 <body>
@@ -291,6 +305,7 @@ LOGIN_HTML = """\
       <p class="info-note" role="status">{nota}</p>
       <div id="error" class="error-box" role="alert"{error_visible}>{aviso}</div>
       <a class="btn-sec" href="/auth/google">Continuar con Google</a>
+      <div id="porCorreo"{correo_oculto}>
       <hr>
       <form id="correoForm">
         <div>
@@ -298,6 +313,7 @@ LOGIN_HTML = """\
           <input type="email" id="correoInput" autocomplete="email" required
                  maxlength="254">
         </div>
+        {turnstile}
         <button type="submit" class="btn-primary">Enviarme un código</button>
       </form>
       <form id="codigoForm" hidden>
@@ -311,6 +327,7 @@ LOGIN_HTML = """\
         <button type="submit" class="btn-primary">Entrar</button>
         <button type="button" id="volverBtn" class="btn-sec">Usar otro correo</button>
       </form>
+      </div>
       <p class="muted">Solo con invitación.</p>
       <details class="muted">
         <summary>Qué guardamos</summary>
@@ -321,6 +338,7 @@ LOGIN_HTML = """\
     </div>
     <p class="source-note">Fuente: Dirección ChileCompra</p>
   </main>
+  {turnstile_script}
   <script>
     function $(id) { return document.getElementById(id); }
 
@@ -353,7 +371,12 @@ LOGIN_HTML = """\
 
     $('correoForm').onsubmit = async function(ev) {
       ev.preventDefault();
-      var data = await enviar(this, '/auth/codigo', {correo: $('correoInput').value});
+      var ficha = this.querySelector('[name=cf-turnstile-response]');
+      var data = await enviar(this, '/auth/codigo', {
+        correo: $('correoInput').value, humano: ficha ? ficha.value : ''
+      });
+      // Cada ficha sirve una sola vez.
+      if (window.turnstile) window.turnstile.reset();
       if (!data) return;
       $('correoForm').hidden = true;
       $('codigoForm').hidden = false;
@@ -381,8 +404,20 @@ LOGIN_HTML = """\
 </html>"""
 
 
-def pagina_login(aviso: str | None) -> str:
+TURNSTILE_HTML = """<div>
+          <div class="cf-turnstile" data-sitekey="{sitio}" data-language="es"
+               data-size="flexible"></div>
+          <p class="muted">Cloudflare comprueba que no eres un robot.</p>
+        </div>"""
+TURNSTILE_SCRIPT = (
+    '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"'
+    " async defer></script>"
+)
+
+
+def pagina_login(cfg: AuthConfig, aviso: str | None) -> str:
     """Página de acceso; un aviso desconocido se ignora."""
+    sitio = escape(cfg.turnstile_sitio)
     texto = AVISOS.get(aviso or "", "")
     visible = ' style="display:block"' if texto else ""
     nota = ELIMINADA if aviso == "eliminada" else ""
@@ -390,4 +425,7 @@ def pagina_login(aviso: str | None) -> str:
         LOGIN_HTML.replace("{error_visible}", visible)
         .replace("{aviso}", texto)
         .replace("{nota}", nota)
+        .replace("{correo_oculto}", "" if cfg.con_correo else " hidden")
+        .replace("{turnstile}", TURNSTILE_HTML.format(sitio=sitio) if sitio else "")
+        .replace("{turnstile_script}", TURNSTILE_SCRIPT if sitio else "")
     )

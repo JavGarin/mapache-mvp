@@ -44,6 +44,11 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 - **Eliminar cuenta**: borra intereses, opiniones, eventos, sesiones, invitación y el usuario
   de Supabase Auth. Para volver hace falta otra invitación.
 - `MAPACHE_URL` debe ser `https://`, salvo en el propio equipo.
+- **Web publicada** (`MAPACHE_URL` con `https://`): `python -m mapache.web` escucha en la red
+  en el puerto `PORT`. Sin login o sin `DATABASE_URL` no arranca. En otro caso, solo escucha
+  en `127.0.0.1:8000`. No se registran las direcciones visitadas (traen códigos de acceso).
+- **Turnstile** (`TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY`; una sola es error): se
+  comprueba antes de mirar la invitación. Publicada sin Turnstile, solo se entra con Google.
 
 ## Parámetros de Configuración (`config.yaml`)
 - `max_per_run`: 0 = sin límite para Telegram.
