@@ -53,6 +53,10 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   en `127.0.0.1:8000`. No se registran las direcciones visitadas (traen códigos de acceso).
 - **Turnstile** (`TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY`; una sola es error): se
   comprueba antes de mirar la invitación. Publicada sin Turnstile, solo se entra con Google.
+- **Vercel** carga `app.py` y no `main`: sin login, `MAPACHE_URL` con `https://` o
+  `DATABASE_URL`, no arranca. Tampoco con Turnstile: el límite de intentos del código vive en
+  memoria y Vercel puede usar varios procesos. Ahí `DATABASE_URL` usa el pooler en modo
+  transacción (puerto 6543). Corre en São Paulo (`gru1`), junto a Supabase.
 
 ## Parámetros de Configuración (`config.yaml`)
 - `max_per_run`: 0 = sin límite para Telegram.

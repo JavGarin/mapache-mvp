@@ -283,6 +283,8 @@ def _contar_intento(correo: str) -> None:
 def entrar_con_codigo(datos: VerificarCodigo, resp: Response) -> dict[str, bool]:
     """Cambia el código por una sesión."""
     cfg = _exigir_config()
+    if not cfg.con_correo:
+        raise HTTPException(status_code=404, detail="Entra con Google.")
     correo = normalizar_correo(datos.correo)
     _contar_intento(correo)
     try:

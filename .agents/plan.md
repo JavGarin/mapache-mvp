@@ -58,13 +58,16 @@ Por fases: no empezar una sin aprobar la anterior.
     `20261214000000` aplicada; probado por el usuario en Supabase el 2026-12-12.
 - [ ] **F4 Publicación**: hosting, HTTPS y corridas puntuales.
   - [x] F4a: Turnstile en el formulario de correo y arranque seguro publicado (`spec.md`).
-  - [ ] F4b: elegir hosting y dominio; publicar entrando solo con Google.
+  - [ ] F4b: publicar en Vercel gratuito (elegido por el usuario el 2026-12-14), solo con Google y
+    sin dominio propio. Código listo (`app.py`, `vercel.json`). Falta: crear el proyecto, sus
+    variables y la dirección de vuelta en Supabase. El plan gratuito es solo para uso no
+    comercial: pasar a uno de pago antes de cobrar.
   - [ ] F4c: corridas puntuales (decidir tras la revisión del 2026-12-15).
   - [ ] F4d: código por correo con Supabase Auth (open source, MIT; evaluado el 2026-12-14
     frente a Keycloak, ZITADEL y Ory Kratos, que exigen operar otro servidor). Reenvío,
     respuesta uniforme, SMTP (Gmail, para probar) y plantillas: hechos. Probado con un correo real
-    el 2026-12-14, con usuario existente y nuevo. Falta, al publicar: claves de Turnstile y SMTP
-    con dominio propio.
+    el 2026-12-14, con usuario existente y nuevo. Falta, al publicar: claves de Turnstile, SMTP
+    con dominio propio y, por Vercel, contar los intentos en la base y enviar sin tarea de fondo.
   Revisar: quien entra con Google sin invitación es rechazado, pero queda en `auth.users`.
 - [ ] **F5 Avisos por usuario**: correo, con la tabla `notifications`.
 - [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas.

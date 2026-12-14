@@ -270,6 +270,8 @@ def test_connect_con_url_usa_postgres_sin_ddl(tmp_path: Path) -> None:
         )
     assert conn is fake
     assert mock_connect.call_args.args == ("postgresql://u:p@host:5432/db",)
+    # El pooler en modo transacción no admite sentencias preparadas.
+    assert mock_connect.call_args.kwargs["prepare_threshold"] is None
     assert fake.sql == []
     assert not (tmp_path / "x").exists()
 
