@@ -462,3 +462,17 @@ def test_script_invitar(
     assert cli_invitar.main([]) == 0
     assert capsys.readouterr().out.split() == ["beto@pyme.cl"]
     assert cli_invitar.main(["no-es-correo"]) == 1
+
+
+def test_acceso_conserva_el_foco_y_asocia_el_error(cliente: TestClient) -> None:
+    html = cliente.get("/").text
+    assert "btn.disabled = true" not in html
+    assert html.count('aria-describedby="error"') == 2
+    assert '<a class="btn-primary" href="/auth/google">' in html
+
+
+def test_correo_de_la_sesion_se_muestra_en_mi_cuenta(cliente: TestClient) -> None:
+    _entrar(cliente)
+    html = cliente.get("/").text
+    assert "Entraste como ana@pyme.cl" in html
+    assert "{correo}" not in html

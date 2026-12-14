@@ -177,224 +177,193 @@ def format_cierre_info(
 
 _HTML_STYLE = """
     :root {
-      --bg: #f8fafc; --card-bg: #ffffff; --text: #0f172a;
-      --text-muted: #475569; --border: #e2e8f0; --primary: #0369a1;
-      --primary-hover: #075985; --tag-bg: #f1f5f9; --link: #0369a1;
-      --urgent-bg: #fff1f2; --urgent-text: #9f1239;
-      --urgent-border: #fecdd3; --on-primary: #ffffff; --campo: #64748b;
+      color-scheme: light dark; --tactil: 44px;
+      --bg: #f1f1ef; --card-bg: #ffffff; --text: #15152a;
+      --text-muted: #55555f; --border: #d9d9d4; --campo: #74747c;
+      --primary: #1b1b38; --primary-hover: #3a3a63; --on-primary: #ffffff;
+      --tag-bg: #e9e8e4; --urgent-bg: #ffe0cc; --urgent-text: #7a2e0e;
+      --error-bg: #fbe1e3; --error-text: #8a1526;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #090d16; --card-bg: #131b2e; --text: #f1f5f9;
-        --text-muted: #94a3b8; --border: #1e293b; --primary: #38bdf8;
-        --primary-hover: #0ea5e9; --tag-bg: #1e293b; --link: #38bdf8;
-        --urgent-bg: #4c0519; --urgent-text: #ffe4e6;
-        --urgent-border: #9f1239; --on-primary: #082f49; --campo: #94a3b8;
+        --bg: #13131f; --card-bg: #1e1e2d; --text: #f3efe8;
+        --text-muted: #b5b3bd; --border: #34344a; --campo: #85859a;
+        --primary: #f8e8d4; --primary-hover: #ffffff; --on-primary: #15152a;
+        --tag-bg: #2b2b3d; --urgent-bg: #5a2a16; --urgent-text: #ffdcc6;
+        --error-bg: #541722; --error-text: #ffdade;
       }
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; min-width: 0; }
+    [hidden] { display: none !important; }
     body {
       font-family: system-ui, -apple-system, sans-serif;
       background: var(--bg); color: var(--text);
-      line-height: 1.5; padding: 24px 16px;
-      display: flex; justify-content: center;
+      line-height: 1.5; padding: 16px; overflow-wrap: break-word;
     }
-    .container { width: 100%; max-width: 900px; }
-    header {
-      display: flex; align-items: center;
-      justify-content: space-between; flex-wrap: wrap;
-      gap: 16px; margin-bottom: 20px; padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
-    }
-    .brand { display: flex; align-items: center; gap: 14px; }
-    .logo {
-      width: 48px; height: 48px;
-      image-rendering: pixelated;
-      image-rendering: -moz-crisp-edges;
-      image-rendering: crisp-edges;
-    }
-    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
-    button.btn-primary {
-      background: var(--primary); color: var(--on-primary); border: none;
-      padding: 8px 18px; border-radius: 6px; font-size: 0.95rem;
-      font-weight: 600; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 6px;
-      transition: background 0.15s ease;
-    }
-    button.btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    .tabs {
-      display: flex; border-bottom: 2px solid var(--border);
-      margin-bottom: 16px;
-    }
-    .tab-btn {
-      background: none; border: none; padding: 8px 18px;
-      font-size: 0.95rem; font-weight: 600; color: var(--text-muted);
-      cursor: pointer; border-bottom: 2px solid transparent;
-      margin-bottom: -2px; transition: color 0.15s, border-color 0.15s;
-    }
-    .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
-    .tab-badge {
-      background: var(--tag-bg); color: var(--text-muted);
-      border: 1px solid var(--border); border-radius: 4px;
-      font-size: 0.7rem; padding: 1px 5px; margin-left: 4px;
-    }
-    .toolbar {
-      display: flex; align-items: center; gap: 12px; margin-bottom: 16px;
-    }
-    .search-input {
-      flex: 1; padding: 8px 14px; border-radius: 6px;
-      border: 1px solid var(--campo); background: var(--card-bg);
-      color: var(--text); font-size: 0.95rem; min-width: 0;
-    }
-    [hidden] { display: none !important; }
+    button, input { font: inherit; color: inherit; }
+    button, summary { cursor: pointer; }
+    a { color: var(--primary); text-underline-offset: 3px; }
     :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+    .container { max-width: 900px; margin: 0 auto; }
     .sr-only {
       position: absolute; width: 1px; height: 1px;
       overflow: hidden; clip-path: inset(50%); white-space: nowrap;
     }
-    .muted { color: var(--text-muted); font-size: 0.875rem; }
-    .info-note a { color: var(--link); font-weight: 600; }
-    .panel {
-      background: var(--card-bg); border: 1px solid var(--border);
-      border-radius: 8px; padding: 14px 18px; margin-bottom: 16px;
+    .saltar {
+      position: absolute; left: 16px; top: -100px; z-index: 1;
+      background: var(--card-bg); padding: 10px 16px; border-radius: 8px;
     }
-    summary { cursor: pointer; }
-    summary h2 { display: inline; font-size: 1.1rem; margin-right: 8px; }
-    .panel form { display: grid; gap: 16px; margin-top: 14px; }
-    fieldset { border: none; min-width: 0; }
-    legend, .panel label { font-weight: 600; font-size: 0.9rem; }
-    .panel .opciones label {
-      display: inline-flex; align-items: center; gap: 8px;
-      min-height: 36px; padding: 4px 12px; font-weight: 400;
-      border: 1px solid var(--campo); border-radius: 18px; cursor: pointer;
-    }
-    .panel .opciones label:has(:checked) {
-      border-color: var(--primary); background: var(--tag-bg); font-weight: 600;
-    }
-    .opciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-    .opciones input { accent-color: var(--primary); width: 16px; height: 16px; }
-    .campos {
-      display: grid; gap: 16px;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-    }
-    .fila { display: flex; gap: 8px; margin-top: 6px; }
-    .panel input:not([type=checkbox]) {
-      flex: 1; min-width: 0; padding: 8px 12px; border-radius: 6px;
-      border: 1px solid var(--campo); background: var(--bg);
-      color: var(--text); font: inherit; font-size: 0.95rem;
-    }
-    ::placeholder { color: var(--text-muted); opacity: 1; }
-    .sub { border-top: 1px solid var(--border); padding-top: 12px; }
-    .sub > summary { font-weight: 600; font-size: 0.9rem; }
-    .sub > *:not(summary) { margin-top: 10px; }
-    .sub > label { display: block; margin-bottom: 6px; }
-    .btn-sec {
-      background: var(--tag-bg); color: var(--text); font: inherit;
-      font-size: 0.9rem; border: 1px solid var(--campo);
-      border-radius: 6px; padding: 8px 12px; cursor: pointer;
-    }
-    .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
-    .chips:not(:empty) { margin-top: 8px; }
-    .chips li {
-      display: inline-flex; align-items: center; gap: 4px;
-      background: var(--tag-bg); border-radius: 14px;
-      padding: 2px 4px 2px 12px; font-size: 0.875rem; word-break: break-word;
-    }
-    .chips button {
-      background: none; border: none; color: var(--text); cursor: pointer;
-      width: 24px; height: 24px; border-radius: 12px; font-size: 1.1rem;
-    }
-    .cuenta { display: flex; align-items: center; gap: 12px; min-width: 0; }
-    .cuenta .muted { overflow-wrap: anywhere; }
-    .pie {
-      display: flex; flex-wrap: wrap; gap: 8px;
+    .saltar:focus { top: 8px; }
+    .muted { color: var(--text-muted); font-size: 0.9rem; }
+
+    header, .pie {
+      display: flex; flex-wrap: wrap; gap: 8px 16px;
       align-items: center; justify-content: space-between;
     }
-    .conteo { margin-bottom: 16px; font-weight: 600; }
-    .status-bar {
-      display: flex; justify-content: space-between;
-      align-items: center; flex-wrap: wrap; gap: 8px;
-      font-size: 0.875rem; color: var(--text-muted); margin-bottom: 16px;
+    header { margin-bottom: 16px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo { width: 48px; height: 48px; image-rendering: pixelated; }
+    h1 { font-size: 1.5rem; line-height: 1.2; }
+
+    .btn-primary, .btn-sec {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: var(--tactil); padding: 8px 14px; border-radius: 8px;
+      border: 1px solid var(--campo); background: transparent;
+      color: var(--text); text-align: center; text-decoration: none;
     }
-    .error-box {
-      background: #fef2f2; color: #991b1b; border: 1px solid #fecaca;
-      padding: 12px 16px; border-radius: 6px; margin-bottom: 16px;
-      font-size: 0.9rem; display: none;
-    }
-    @media (prefers-color-scheme: dark) {
-      .error-box {
-        background: #450a0a; color: #fca5a5; border-color: #7f1d1d;
-      }
-    }
-    .info-note {
-      background: var(--tag-bg); color: var(--text-muted);
-      border: 1px solid var(--border); padding: 8px 14px;
-      border-radius: 6px; font-size: 0.82rem; margin-bottom: 12px;
-    }
-    .source-note {
-      color: var(--text-muted); font-size: 0.78rem;
-      text-align: center; margin: 24px 0 8px;
-    }
-    .list { display: flex; flex-direction: column; gap: 10px; }
-    .card {
-      background: var(--card-bg); border: 1px solid var(--border);
-      border-radius: 8px; padding: 14px 18px;
-      display: flex; flex-direction: column; gap: 8px;
-      transition: border-color 0.15s ease;
-    }
-    .card.urgent {
-      border-color: var(--urgent-border); background: var(--urgent-bg);
-    }
-    .card-title {
-      font-size: 1rem; font-weight: 600; color: var(--link);
-      text-decoration: none; word-break: break-word;
-    }
-    .card-title:hover { text-decoration: underline; }
-    .card-title-plain {
-      font-size: 1rem; font-weight: 600; color: var(--text);
-      word-break: break-word;
-    }
-    .card-datos { font-size: 0.9rem; word-break: break-word; }
-    .card-meta {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
-      font-size: 0.825rem; color: var(--text-muted);
-    }
-    .badge-urgent {
-      background: var(--urgent-border); color: var(--urgent-text);
-      padding: 2px 8px; border-radius: 4px;
-      font-weight: 600; font-size: 0.75rem;
-    }
-    .badge-relative {
-      background: var(--tag-bg); color: var(--text);
-      padding: 2px 8px; border-radius: 4px;
-      font-size: 0.75rem; border: 1px solid var(--border);
-    }
-    .btn-copy {
-      background: transparent; color: var(--text-muted);
-      border: 1px solid var(--border); padding: 3px 8px;
-      border-radius: 4px; font-size: 0.75rem; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 4px;
-      margin-left: auto; transition: all 0.15s ease;
-    }
-    #miCuenta { margin-top: 24px; }
-    .opinion { display: inline-flex; gap: 6px; }
-    .opinion button {
-      background: transparent; color: var(--text); font: inherit;
-      border: 1px solid var(--campo); border-radius: 14px;
-      min-height: 28px; padding: 2px 10px; cursor: pointer;
-    }
-    .opinion button[aria-pressed=true] {
+    .btn-sec:hover { background: var(--tag-bg); }
+    .btn-primary, .btn-sec[aria-pressed=true] {
       background: var(--primary); border-color: var(--primary);
       color: var(--on-primary); font-weight: 600;
     }
-    .btn-copy:hover {
-      background: var(--tag-bg); color: var(--text);
-      border-color: var(--text-muted);
+    .btn-primary:hover { background: var(--primary-hover); }
+    button:disabled, button[aria-disabled=true] { opacity: 0.6; cursor: default; }
+
+    .panel {
+      background: var(--card-bg); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 14px; margin-bottom: 16px;
     }
-    .empty-state {
-      text-align: center; padding: 48px 16px;
-      color: var(--text-muted); font-size: 0.95rem;
+    summary { min-height: var(--tactil); align-content: center; }
+    .panel > summary:has(h2) {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; list-style: none; border-radius: 6px;
+    }
+    .panel > summary:has(h2)::-webkit-details-marker { display: none; }
+    summary h2 { font-size: 1.1rem; }
+    summary .muted { display: block; }
+    summary .btn-primary, summary .btn-sec { flex: none; }
+    details[open] > summary .al-abrir,
+    details:not([open]) > summary .al-cerrar { display: none; }
+    .panel form {
+      display: grid; grid-template-columns: minmax(0, 1fr);
+      gap: 20px; margin-top: 16px;
+    }
+    fieldset { border: none; }
+    legend, .etiqueta { display: block; font-weight: 600; }
+    .opciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .opciones label {
+      display: inline-flex; align-items: center; gap: 8px;
+      min-height: var(--tactil); padding: 6px 14px; cursor: pointer;
+      border: 1px solid var(--campo); border-radius: 22px;
+    }
+    .opciones label:has(:checked) {
+      border-color: var(--primary); background: var(--tag-bg); font-weight: 600;
+    }
+    .opciones input {
+      accent-color: var(--primary); flex: none; width: 20px; height: 20px;
+    }
+    .campos {
+      display: grid; gap: 20px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    }
+    .fila { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .fila input { flex: 1 1 8rem; }
+    .campo {
+      width: 100%; min-height: var(--tactil); padding: 8px 12px;
+      border: 1px solid var(--campo); border-radius: 8px;
+      background: var(--card-bg); color: var(--text);
+    }
+    ::placeholder { color: var(--text-muted); opacity: 1; }
+    .sub { border-top: 1px solid var(--border); padding-top: 8px; }
+    .sub > summary { font-weight: 600; }
+    .sub > *:not(summary) { margin-top: 12px; }
+    .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+    .chips:not(:empty) { margin-top: 8px; }
+    .chips li {
+      display: inline-flex; align-items: center; background: var(--tag-bg);
+      border-radius: 22px; padding-left: 14px; overflow-wrap: anywhere;
+    }
+    .chips button {
+      background: none; border: none; border-radius: 22px; flex: none;
+      width: var(--tactil); height: var(--tactil); font-size: 1.25rem;
+    }
+
+    .conteo { flex: 1 1 14rem; font-weight: 600; }
+    .busqueda { margin-bottom: 16px; }
+    .tabs { display: flex; margin-bottom: 16px; }
+    .tab-btn {
+      flex: 1; min-height: var(--tactil); padding: 8px 4px;
+      background: none; border: none; border-bottom: 3px solid var(--border);
+      font-weight: 600; color: var(--text-muted);
+    }
+    .filtro { display: grid; gap: 6px; margin-bottom: 12px; }
+    .error-box {
+      display: none; background: var(--error-bg); color: var(--error-text);
+      border: 1px solid; border-radius: 8px; padding: 12px 14px;
+      margin-bottom: 16px;
+    }
+    .info-note {
+      background: var(--tag-bg); border-radius: 8px;
+      padding: 10px 14px; font-size: 0.9rem;
+    }
+    .source-note {
+      color: var(--text-muted); font-size: 0.875rem;
+      text-align: center; margin: 24px 0 8px;
+    }
+    .resultados, .list { display: grid; gap: 12px; }
+    .resultados { margin-bottom: 24px; }
+    .list { list-style: none; }
+    .card {
+      display: flex; flex-direction: column; gap: 6px; padding: 0 14px 14px;
+      background: var(--card-bg); border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .card-title { font-size: 1.05rem; line-height: 1.35; }
+    .card-title a { display: inline-block; padding: 4px 0; }
+    .card-title a:hover { text-decoration-thickness: 2px; }
+    /* Se ve primero; en el código va después del título, que lo presenta. */
+    .cierre {
+      order: -1; display: flex; flex-wrap: wrap; gap: 0 12px;
+      align-items: baseline; justify-content: space-between;
+      margin: 0 -14px 4px; padding: 8px 14px; border-radius: 9px 9px 0 0;
+      background: var(--tag-bg); font-size: 0.9rem;
+    }
+    .cierre strong { font-size: 1rem; }
+    .cierre.urgente { background: var(--urgent-bg); color: var(--urgent-text); }
+    .acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+    .card-error:not(:empty) {
+      background: var(--error-bg); color: var(--error-text);
+      border-radius: 8px; padding: 8px 12px;
+    }
+    .empty-state { text-align: center; padding: 40px 16px; }
+
+    @media (min-width: 700px) {
+      body { padding: 24px; }
+      .tabs { border-bottom: 1px solid var(--border); }
+      .tab-btn { flex: none; padding: 8px 20px; border-bottom-color: transparent; }
+    }
+    .tab-btn[aria-pressed=true] {
+      color: var(--text); border-bottom-color: var(--primary);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .btn-primary, .btn-sec { transition: background-color 0.15s ease; }
+    }
+    @media (forced-colors: active) {
+      .tab-btn { border-bottom-color: Canvas; }
+      .tab-btn[aria-pressed=true] { border-bottom-color: Highlight; }
+      .btn-sec[aria-pressed=true] {
+        forced-color-adjust: none; background: Highlight; color: HighlightText;
+      }
     }
 """
 
@@ -411,21 +380,25 @@ _HTML_HEAD = """\
 
 _HTML_BODY = """\
 <body>
+  <a class="saltar" href="#contenido">Saltar al contenido</a>
   <div class="container">
     <header>
       <div class="brand">
         {logo_img}
         <h1>Mapache</h1>
       </div>
-      <button id="searchBtn" type="button" class="btn-primary"
-              onclick="buscar()">Actualizar</button>
       {cuenta}
     </header>
 
+    <main id="contenido" tabindex="-1">
     <details id="intereses" class="panel">
       <summary>
-        <h2>Mis intereses</h2>
-        <span id="resumen" class="muted"></span>
+        <div>
+          <h2>Mis intereses</h2>
+          <span id="resumen" class="muted"></span>
+        </div>
+        <span class="btn-primary al-abrir">Cambiar</span>
+        <span class="btn-sec al-cerrar">Cerrar</span>
       </summary>
       <form id="interesesForm" onsubmit="return false">
         <fieldset>
@@ -435,38 +408,41 @@ _HTML_BODY = """\
 
         <div class="campos">
           <div>
-            <label for="incluirInput">Buscar tambi\u00e9n estas palabras</label>
+            <label class="etiqueta" for="incluirInput">Buscar también estas
+              palabras</label>
             <div class="fila">
-              <input type="text" id="incluirInput" maxlength="80"
-                     placeholder="Ej.: gasfiter\u00eda">
+              <input type="text" id="incluirInput" class="campo" maxlength="80"
+                     placeholder="Ej.: gasfitería">
               <button type="button" class="btn-sec" onclick="agregar('incluir')"
                       aria-label="Agregar palabra a buscar">Agregar</button>
             </div>
-            <ul id="incluirLista" class="chips"></ul>
+            <ul id="incluirLista" class="chips" role="list"
+                aria-label="Palabras a buscar"></ul>
           </div>
           <div>
-            <label for="excluirInput">Ocultar si contiene</label>
+            <label class="etiqueta" for="excluirInput">Ocultar si contiene</label>
             <div class="fila">
-              <input type="text" id="excluirInput" maxlength="80"
+              <input type="text" id="excluirInput" class="campo" maxlength="80"
                      placeholder="Ej.: arriendo">
               <button type="button" class="btn-sec" onclick="agregar('excluir')"
                       aria-label="Agregar palabra a ocultar">Agregar</button>
             </div>
-            <ul id="excluirLista" class="chips"></ul>
+            <ul id="excluirLista" class="chips" role="list"
+                aria-label="Palabras a ocultar"></ul>
           </div>
         </div>
 
         <details id="soloCA" class="sub">
-          <summary>Regi\u00f3n y monto (solo Compra \u00c1gil)</summary>
+          <summary>Región y monto (solo Compra Ágil)</summary>
           <p class="muted">Las licitaciones no informan estos datos en el listado.
-            Las Compras \u00c1giles que no los traen se muestran igual.</p>
+            Las Compras Ágiles que no los traen se muestran igual.</p>
           <fieldset>
             <legend>Regiones (ninguna marcada = todas)</legend>
             <div id="regiones" class="opciones"></div>
           </fieldset>
-          <label for="montoInput">Monto m\u00ednimo en pesos</label>
-          <input type="number" id="montoInput" min="0" step="1" inputmode="numeric"
-                 placeholder="0">
+          <label class="etiqueta" for="montoInput">Monto mínimo en pesos</label>
+          <input type="number" id="montoInput" class="campo" min="0" step="1"
+                 inputmode="numeric" placeholder="0">
         </details>
 
         <div class="pie">
@@ -477,51 +453,64 @@ _HTML_BODY = """\
       </form>
     </details>
 
-    <p id="conteo" class="conteo" role="status" aria-live="polite"></p>
-    <div id="errorBox" class="error-box" role="alert"></div>
-
-    <div id="resultados" hidden>
-      <div class="tabs" role="group" aria-label="Fuente">
-        <button type="button" class="tab-btn active" id="tabLic" aria-pressed="true"
-                onclick="switchTab('lic')">Licitaciones
-          <span class="tab-badge" id="badgeLic">0</span></button>
-        <button type="button" class="tab-btn" id="tabCA" aria-pressed="false"
-                onclick="switchTab('ca')">Compra \u00c1gil
-          <span class="tab-badge" id="badgeCA">0</span></button>
-      </div>
-
-      <div class="toolbar">
-        <label for="filterInput" class="sr-only">Filtrar los resultados</label>
-        <input type="text" id="filterInput" class="search-input"
-               placeholder="Filtrar por t\u00edtulo o c\u00f3digo..."
-               oninput="filterList()">
-      </div>
-
-      <div id="paneLC">
-        <div class="status-bar"><span id="fetchedAtLic"></span></div>
-        <div id="errorBoxLic" class="error-box" role="alert"></div>
-        <div id="resultsLic" class="list"></div>
-      </div>
-
-      <div id="paneCA" hidden>
-        <div class="status-bar"><span id="fetchedAtCA"></span></div>
-        <div id="errorBoxCA" class="error-box" role="alert"></div>
-        <div class="info-note" id="caNoteLogin" hidden></div>
-        <div id="resultsCA" class="list"></div>
-      </div>
+    <div class="pie busqueda">
+      <p id="conteo" class="conteo" role="status" aria-live="polite"></p>
+      <button id="searchBtn" type="button" class="btn-sec"
+              onclick="actualizar()">Actualizar</button>
     </div>
+    <div id="errorBox" class="error-box" role="alert"></div>
+    <p id="anuncio" class="sr-only" role="status"></p>
+
+    <section id="resultados" hidden>
+      <h2 class="sr-only">Resultados</h2>
+      <div class="tabs" role="group" aria-label="Fuente">
+        <button type="button" class="tab-btn" id="tabLic" aria-pressed="true"
+                onclick="switchTab('lic')">Licitaciones
+          <span id="badgeLic">0</span></button>
+        <button type="button" class="tab-btn" id="tabCA" aria-pressed="false"
+                onclick="switchTab('ca')">Compra Ágil
+          <span id="badgeCA">0</span></button>
+      </div>
+
+      <div class="filtro">
+        <label for="filterInput" id="filterLabel">Filtrar por título o código</label>
+        <input type="text" id="filterInput" class="campo" autocomplete="off"
+               oninput="filterList()">
+        <p id="filtrados" class="muted" role="status"></p>
+      </div>
+
+      <div id="paneLC" class="resultados">
+        <p id="fetchedAtLic" class="muted"></p>
+        <div id="errorBoxLic" class="error-box" role="alert"></div>
+        <div id="resultsLic"></div>
+      </div>
+
+      <div id="paneCA" class="resultados" hidden>
+        <p id="fetchedAtCA" class="muted"></p>
+        <div id="errorBoxCA" class="error-box" role="alert"></div>
+        <p class="info-note" id="caNoteLogin" hidden></p>
+        <div id="resultsCA"></div>
+      </div>
+    </section>
     {mi_cuenta}
-    <p class="source-note">Fuente: Direcci\u00f3n ChileCompra</p>
+    </main>
+    <footer><p class="source-note">Fuente: Dirección ChileCompra</p></footer>
   </div>"""
 
 _HTML_MI_CUENTA = """\
 <details id="miCuenta" class="panel" hidden>
-      <summary><h2>Mi cuenta</h2></summary>
+      <summary>
+        <h2>Mi cuenta</h2>
+        <span class="btn-sec al-abrir">Ver</span>
+        <span class="btn-sec al-cerrar">Cerrar</span>
+      </summary>
       <form onsubmit="return false">
+        <p>Entraste como {correo}</p>
         <div>
-          <label for="empresaInput">Nombre de tu empresa (opcional)</label>
+          <label class="etiqueta" for="empresaInput">Nombre de tu empresa
+            (opcional)</label>
           <div class="fila">
-            <input type="text" id="empresaInput" maxlength="120"
+            <input type="text" id="empresaInput" class="campo" maxlength="120"
                    autocomplete="organization">
           </div>
         </div>
@@ -554,6 +543,8 @@ _HTML_SCRIPT = """\
     var intereses = CUENTA ? normalizar({}) : leerIntereses();
 
     function $(id) { return document.getElementById(id); }
+
+    function anunciar(texto) { $('anuncio').textContent = texto; }
 
     function leerIntereses() {
       var d = {};
@@ -704,6 +695,7 @@ _HTML_SCRIPT = """\
           });
           renderChips(campo);
           $(campo + 'Input').focus();
+          anunciar('Se quitó ' + palabra);
           cambio();
         };
         li.appendChild(btn);
@@ -724,6 +716,7 @@ _HTML_SCRIPT = """\
       input.focus();
       if (intereses[campo].length !== antes) {
         renderChips(campo);
+        anunciar('Se agregó ' + intereses[campo].slice(antes).join(', '));
         cambio();
       }
     }
@@ -778,13 +771,14 @@ _HTML_SCRIPT = """\
     function opinionHtml(fuente, it) {
       if (!CUENTA) return '';
       var actual = opiniones[fuente + ' ' + it.code];
-      return '<span class="opinion">' + [true, false].map(function(sirve) {
+      return [true, false].map(function(sirve) {
         var texto = sirve ? 'Me sirve' : 'No me sirve';
-        return '<button type="button" data-fuente="' + fuente + '" data-code="' +
+        return '<button type="button" class="btn-sec opinion"' +
+          ' data-fuente="' + fuente + '" data-code="' +
           escapeHtml(it.code) + '" data-sirve="' + sirve + '" aria-pressed="' +
           (actual === sirve) + '" aria-label="' + texto + ': ' +
           escapeHtml(it.nombre) + '">' + texto + '</button>';
-      }).join('') + '</span>';
+      }).join('');
     }
 
     async function opinar(btn) {
@@ -793,10 +787,11 @@ _HTML_SCRIPT = """\
       grupo.dataset.ocupado = '1';
       var clave = btn.dataset.fuente + ' ' + btn.dataset.code;
       var antes = opiniones[clave];
+      var aviso = btn.closest('.card').querySelector('.card-error');
       var elegida = btn.dataset.sirve === 'true';
       function pintar(valor) {
         opiniones[clave] = valor;
-        grupo.querySelectorAll('button').forEach(function(b) {
+        grupo.querySelectorAll('.opinion').forEach(function(b) {
           b.setAttribute('aria-pressed', String(b.dataset.sirve === String(valor)));
         });
       }
@@ -809,16 +804,16 @@ _HTML_SCRIPT = """\
             fuente: btn.dataset.fuente, codigo: btn.dataset.code, sirve: nueva
           })
         });
-        mostrarError('errorBox', '');
+        aviso.textContent = '';
       } catch(err) {
         pintar(antes);
-        mostrarError('errorBox', 'No se guardó tu opinión. ' + err.message);
+        aviso.textContent = 'No se guardó tu opinión. ' + err.message;
       }
       delete grupo.dataset.ocupado;
     }
 
     function alPresionar(ev) {
-      var btn = ev.target.closest('.opinion button');
+      var btn = ev.target.closest('.opinion');
       if (btn && ev.type === 'click') { opinar(btn); return; }
       var ficha = ev.target.closest('a[data-code]');
       if (!ficha || ev.button > 1) return;  // clic normal o con la rueda
@@ -849,11 +844,17 @@ _HTML_SCRIPT = """\
       renderResumen();
     }
 
+    function actualizar() {
+      if ($('searchBtn').getAttribute('aria-disabled') === 'true') return;
+      $('conteo').textContent = 'Actualizando...';
+      buscar();
+    }
+
     async function buscar() {
       clearTimeout(espera);
       var mio = ++turno;  // solo se muestra la respuesta m\u00e1s reciente
       var btn = $('searchBtn');
-      btn.disabled = true;
+      btn.setAttribute('aria-disabled', 'true');  // conserva el foco
       try {
         if (!cuentaLista) {
           $('conteo').textContent = 'Cargando tu cuenta...';
@@ -885,7 +886,7 @@ _HTML_SCRIPT = """\
         $('conteo').textContent = '';
         mostrarError('errorBox', err.message || 'Error al buscar.');
       } finally {
-        if (mio === turno) btn.disabled = false;
+        if (mio === turno) btn.removeAttribute('aria-disabled');
       }
     }
 
@@ -915,7 +916,8 @@ _HTML_SCRIPT = """\
         'iniciar sesi\u00f3n en Mercado P\u00fablico.' + (caSearchUrl
           ? ' <a href="' + escapeHtml(caSearchUrl) +
             '" target="_blank" rel="noopener noreferrer">' +
-            'Abrir buscador de Compra \u00c1gil \u2197</a>' : '');
+            'Abrir buscador de Compra Ágil' +
+            '<span class="sr-only"> (se abre en otra pestaña)</span></a>' : '');
       filterList();
     }
 
@@ -923,13 +925,12 @@ _HTML_SCRIPT = """\
       activeTab = tab;
       ['lic', 'ca'].forEach(function(t) {
         var btn = $(t === 'lic' ? 'tabLic' : 'tabCA');
-        btn.classList.toggle('active', t === tab);
         btn.setAttribute('aria-pressed', String(t === tab));
         $(t === 'lic' ? 'paneLC' : 'paneCA').hidden = t !== tab;
       });
-      $('filterInput').placeholder = tab === 'ca'
-        ? 'Filtrar por t\u00edtulo, c\u00f3digo, organismo o regi\u00f3n...'
-        : 'Filtrar por t\u00edtulo o c\u00f3digo...';
+      $('filterLabel').textContent = tab === 'ca'
+        ? 'Filtrar por título, código, organismo o región'
+        : 'Filtrar por título o código';
       filterList();
     }
 
@@ -980,81 +981,68 @@ _HTML_SCRIPT = """\
               .replace(/'/g,'&#039;');
     }
 
-    function badgeHtml(item) {
-      if (!item.relative) return '';
-      var bc = item.is_urgent ? 'badge-urgent' : 'badge-relative';
-      return '<span class="' + bc + '">' + item.relative + '</span>';
+    function cierreHtml(it) {
+      var rel = it.relative || '';
+      if (rel.indexOf('en ') === 0) rel = 'cierra ' + rel;
+      return '<p class="cierre' + (it.is_urgent ? ' urgente' : '') + '">' + (rel
+        ? '<strong>' + rel.charAt(0).toUpperCase() + rel.slice(1) + '</strong>' +
+          '<span>' + escapeHtml(it.cierre_fmt) + '</span>'
+        : '<strong>' + escapeHtml(it.cierre_fmt) + '</strong>') + '</p>';
+    }
+
+    function tarjetaHtml(fuente, it, href, textoCopiar, valor) {
+      var nombre = escapeHtml(it.nombre);
+      return '<li class="card"><h3 class="card-title">' + (href
+        ? '<a href="' + escapeHtml(href) +
+          '" target="_blank" rel="noopener noreferrer"' + datosFicha(fuente, it) +
+          '>' + nombre +
+          '<span class="sr-only"> (se abre en otra pestaña)</span></a>'
+        : nombre) + '</h3>' + cierreHtml(it) +
+        (it.datos ? '<p>' + escapeHtml(it.datos) + '</p>' : '') +
+        '<div class="pie"><p class="muted">Código ' + escapeHtml(it.code) + '</p>' +
+        '<div class="acciones">' + opinionHtml(fuente, it) +
+        '<button type="button" class="btn-sec" data-val="' + escapeHtml(valor) +
+        '" data-texto="' + textoCopiar + '" aria-label="' + textoCopiar + ': ' +
+        nombre + '" onclick="copyText(this)">' + textoCopiar + '</button></div></div>' +
+        '<p class="card-error" role="alert"></p></li>';
+    }
+
+    function pintarLista(id, todos, visibles, q, vacio, html) {
+      $('filtrados').textContent = q && todos.length
+        ? visibles.length + ' de ' + todos.length + ' resultados' : '';
+      $(id).innerHTML = visibles.length
+        ? '<ul class="list" role="list">' + visibles.map(html).join('') + '</ul>'
+        : '<p class="empty-state muted">' +
+          (todos.length ? 'Ningún resultado coincide con el filtro.' : vacio) +
+          '</p>';
     }
 
     function renderLic(q) {
-      var filtered = rawLic.filter(function(it) {
-        if (!q) return true;
-        return (it.nombre||'').toLowerCase().includes(q) ||
+      var visibles = rawLic.filter(function(it) {
+        return !q || (it.nombre||'').toLowerCase().includes(q) ||
                (it.code||'').toLowerCase().includes(q);
       });
-      var el = document.getElementById('resultsLic');
-      if (!filtered.length) {
-        el.innerHTML = '<div class="empty-state">' +
-          (rawLic.length===0 ? 'No se encontraron licitaciones coincidentes.'
-                             : 'Ninguna licitaci\u00f3n coincide con el filtro.') +
-          '</div>';
-        return;
-      }
-      el.innerHTML = filtered.map(function(it) {
-        var uc = it.is_urgent ? 'urgent' : '';
-        return '<div class="card ' + uc + '">' +
-          '<a href="' + escapeHtml(it.url) +
-          '" target="_blank" rel="noopener noreferrer" class="card-title"' +
-          datosFicha('licitacion', it) + '>' + escapeHtml(it.nombre) + '</a>' +
-          '<div class="card-meta">' +
-          '<span><strong>C\u00f3digo:</strong> ' + escapeHtml(it.code) + '</span>' +
-          '<span><strong>Cierre:</strong> ' + escapeHtml(it.cierre_fmt) + '</span>' +
-          badgeHtml(it) + opinionHtml('licitacion', it) +
-          '<button class="btn-copy" data-val="' + escapeHtml(it.url) +
-          '" onclick="copyText(this.getAttribute(\\'data-val\\'),this)">' +
-          'Copiar enlace</button>' +
-          '</div></div>';
-      }).join('');
+      pintarLista('resultsLic', rawLic, visibles, q,
+        'No se encontraron licitaciones coincidentes.', function(it) {
+          return tarjetaHtml('licitacion', it, it.url, 'Copiar enlace', it.url);
+        });
     }
 
     function renderCA(q) {
-      var filtered = rawCA.filter(function(it) {
-        if (!q) return true;
-        return (it.nombre||'').toLowerCase().includes(q) ||
+      var visibles = rawCA.filter(function(it) {
+        return !q || (it.nombre||'').toLowerCase().includes(q) ||
                (it.datos||'').toLowerCase().includes(q) ||
                (it.code||'').toLowerCase().includes(q);
       });
-      var el = document.getElementById('resultsCA');
-      if (!filtered.length) {
-        el.innerHTML = '<div class="empty-state">' +
-          (rawCA.length===0 ? 'No se encontraron cotizaciones coincidentes.'
-                            : 'Ninguna cotizaci\u00f3n coincide con el filtro.') +
-          '</div>';
-        return;
-      }
-      el.innerHTML = filtered.map(function(it) {
-        var uc = it.is_urgent ? 'urgent' : '';
-        var href = it.url || caSearchUrl;
-        var titleEl = href
-          ? '<a href="' + escapeHtml(href) +
-            '" target="_blank" rel="noopener noreferrer" class="card-title"' +
-            datosFicha('compra_agil', it) + '>' + escapeHtml(it.nombre) + '</a>'
-          : '<span class="card-title-plain">' + escapeHtml(it.nombre) + '</span>';
-        var datosEl = it.datos
-          ? '<div class="card-datos">' + escapeHtml(it.datos) + '</div>' : '';
-        return '<div class="card ' + uc + '">' + titleEl + datosEl +
-          '<div class="card-meta">' +
-          '<span><strong>C\u00f3digo:</strong> ' + escapeHtml(it.code) + '</span>'+
-          '<span><strong>Cierre:</strong> ' + escapeHtml(it.cierre_fmt) + '</span>' +
-          badgeHtml(it) + opinionHtml('compra_agil', it) +
-          '<button class="btn-copy" data-val="' + escapeHtml(it.code) +
-          '" onclick="copyText(this.getAttribute(\\'data-val\\'),this)">' +
-          'Copiar c\u00f3digo</button>' +
-          '</div></div>';
-      }).join('');
+      pintarLista('resultsCA', rawCA, visibles, q,
+        'No se encontraron cotizaciones coincidentes.', function(it) {
+          return tarjetaHtml(
+            'compra_agil', it, it.url || caSearchUrl, 'Copiar código', it.code);
+        });
     }
 
-    async function copyText(text, btn) {
+    async function copyText(btn) {
+      var text = btn.dataset.val;
       var ok = false;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         try {
@@ -1072,12 +1060,16 @@ _HTML_SCRIPT = """\
           ta.select();
           ok = document.execCommand('copy');
           document.body.removeChild(ta);
+          btn.focus();
         } catch(e) {}
       }
       if (ok) {
-        var orig = btn.textContent;
-        btn.textContent = '\u00a1Copiado!';
-        setTimeout(function(){ btn.textContent = orig; }, 2000);
+        btn.textContent = '¡Copiado!';
+        anunciar('Copiado: ' + text);
+        setTimeout(function() {
+          btn.textContent = btn.dataset.texto;
+          anunciar('');  // permite anunciar otra copia igual
+        }, 2000);
       } else {
         prompt('Copia el texto:', text);
       }
@@ -1098,9 +1090,8 @@ def index(request: Request, aviso: str | None = None) -> HTMLResponse:
     usuario = leer_usuario(request) if cfg_login else None
     pagina = pagina_login(cfg_login, aviso) if cfg_login and not usuario else INDEX_HTML
     cuenta = (
-        f'<div class="cuenta"><span class="muted">{escape(usuario.correo)}</span>'
         '<button type="button" id="salirBtn" class="btn-sec" onclick="salir()">'
-        "Salir</button></div>"
+        "Salir</button>"
         if usuario
         else ""
     )
@@ -1111,7 +1102,7 @@ def index(request: Request, aviso: str | None = None) -> HTMLResponse:
         else ""
     )
     logo_img = (
-        '<img src="/assets/mapache.png" alt="Mapache" class="logo">' if has_logo else ""
+        '<img src="/assets/mapache64px.png" alt="" class="logo">' if has_logo else ""
     )
     html = (
         pagina.replace("{favicon_tag}", favicon_tag)
@@ -1120,6 +1111,7 @@ def index(request: Request, aviso: str | None = None) -> HTMLResponse:
         .replace("{mi_cuenta}", _HTML_MI_CUENTA if usuario else "")
         .replace("{con_cuenta}", "true" if usuario else "false")
         .replace("{cuenta}", cuenta)
+        .replace("{correo}", escape(usuario.correo) if usuario else "")
     )
     headers = {"Cache-Control": "no-store", "X-Frame-Options": "DENY"}
     if cfg_login and cfg_login.segura:

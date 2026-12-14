@@ -40,6 +40,9 @@
 ### Bloque D — Web
 - [x] **D1 Organismo, región y monto en la web**: columnas en `items` (migración
   `20261212010807`, aplicar antes de fusionar), línea en cada tarjeta y en el filtro.
+- [x] **D2 Interfaz y accesibilidad**: paleta del logo, cierre primero y WCAG 2.2 AA en
+  ambos temas (rama `feat/interfaz-accesible`). Falta probar con un lector de
+  pantalla real.
 
 ### Bloque E — Perfiles por rubro
 - [x] **E1 Perfiles por rubro**: `perfiles` en `config.yaml`. Desde F2 son los rubros

@@ -322,20 +322,21 @@ LOGIN_HTML = """\
   {favicon_tag}
   <style>{style}
     .login { max-width: 400px; }
-    .login .brand { justify-content: center; margin-bottom: 20px; }
+    .login .brand { justify-content: center; margin: 8px 0 20px; }
     .login .panel { display: grid; gap: 16px; padding: 24px; }
     .login #porCorreo:not([hidden]) { display: grid; gap: 16px; }
-    .login form { margin: 0; }
-    .login a.btn-sec, .login button { width: 100%; text-align: center; }
-    .login a.btn-sec { text-decoration: none; font-weight: 600; padding: 10px; }
-    .login button.btn-primary { justify-content: center; padding: 10px; }
-    .login .panel input { width: 100%; }
+    .login form { margin: 0; gap: 16px; }
+    .login .btn-primary, .login .btn-sec { width: 100%; }
     .login form > div { display: grid; gap: 6px; }
     .login hr { border: none; border-top: 1px solid var(--border); }
-    .login .error-box, .login .info-note { margin: 0; }
+    .login .error-box { margin: 0; }
     .login .info-note:empty { display: none; }
     /* Turnstile mide 300 px como mínimo. */
     @media (max-width: 400px) { .login .panel { padding: 24px 12px; } }
+    @media (max-width: 359px) {
+      body { padding: 16px 0; }
+      .login .panel { padding: 24px 9px; }
+    }
   </style>
 </head>
 <body>
@@ -345,25 +346,26 @@ LOGIN_HTML = """\
       <p>Oportunidades de Mercado Público según tus intereses.</p>
       <p class="info-note" role="status">{nota}</p>
       <div id="error" class="error-box" role="alert"{error_visible}>{aviso}</div>
-      <a class="btn-sec" href="/auth/google">Continuar con Google</a>
+      <a class="btn-primary" href="/auth/google">Continuar con Google</a>
       <div id="porCorreo"{correo_oculto}>
       <hr>
       <form id="correoForm">
         <div>
-          <label for="correoInput">Correo</label>
-          <input type="email" id="correoInput" autocomplete="email" required
-                 maxlength="254">
+          <label class="etiqueta" for="correoInput">Correo</label>
+          <input type="email" id="correoInput" class="campo" maxlength="254"
+                 autocomplete="email" required aria-describedby="error">
         </div>
-        <button type="submit" class="btn-primary">Enviarme un código</button>
+        <button type="submit" class="btn-sec">Enviarme un código</button>
       </form>
       <form id="codigoForm" hidden>
         <p id="mensaje" role="status"></p>
         <p class="muted">Puede tardar un minuto.
           Revisa también el correo no deseado.</p>
         <div>
-          <label for="codigoInput">Código</label>
-          <input type="text" id="codigoInput" inputmode="numeric" required
-                 autocomplete="one-time-code" pattern="[0-9]{6,10}"
+          <label class="etiqueta" for="codigoInput">Código</label>
+          <input type="text" id="codigoInput" class="campo" required
+                 inputmode="numeric" autocomplete="one-time-code"
+                 pattern="[0-9]{6,10}" aria-describedby="error"
                  title="Solo los números del código">
         </div>
         <button type="submit" class="btn-primary">Entrar</button>
@@ -380,7 +382,7 @@ LOGIN_HTML = """\
           Supabase. Puedes eliminar todo desde "Mi cuenta".</p>
       </details>
     </div>
-    <p class="source-note">Fuente: Dirección ChileCompra</p>
+    <footer><p class="source-note">Fuente: Dirección ChileCompra</p></footer>
   </main>
   {turnstile_script}
   <script>
@@ -392,7 +394,8 @@ LOGIN_HTML = """\
     }
 
     async function enviar(btn, url, datos) {
-      btn.disabled = true;
+      if (btn.getAttribute('aria-disabled') === 'true') return null;
+      btn.setAttribute('aria-disabled', 'true');  // conserva el foco
       mostrarError('');
       try {
         var resp = await fetch(url, {
@@ -407,7 +410,7 @@ LOGIN_HTML = """\
       } catch(e) {
         mostrarError('No hay conexión con Mapache. Intenta de nuevo.');
       } finally {
-        btn.disabled = false;
+        btn.removeAttribute('aria-disabled');
       }
       return null;
     }
