@@ -39,7 +39,7 @@
 
 ### Bloque D — Web
 - [x] **D1 Organismo, región y monto en la web**: columnas en `items` (migración
-  `20261212000000`, aplicar antes de fusionar), línea en cada tarjeta y en el filtro.
+  `20261212010807`, aplicar antes de fusionar), línea en cada tarjeta y en el filtro.
 
 ### Bloque E — Perfiles por rubro
 - [x] **E1 Perfiles por rubro**: `perfiles` en `config.yaml`. Desde F2 son los rubros
