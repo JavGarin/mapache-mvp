@@ -60,7 +60,9 @@ Por fases: no empezar una sin aprobar la anterior.
   - [x] F4a: Turnstile en el formulario de correo y arranque seguro publicado (`spec.md`).
   - [ ] F4b: elegir hosting y dominio; publicar entrando solo con Google.
   - [ ] F4c: corridas puntuales (decidir tras la revisión del 2026-12-15).
-  - [ ] F4d: código por correo: claves de Turnstile, SMTP propio, plantillas de Supabase con
+  - [ ] F4d: código por correo con Supabase Auth (open source, MIT; evaluado el 2026-12-14
+    frente a Keycloak, ZITADEL y Ory Kratos, que exigen operar otro servidor). Reenvío y
+    respuesta uniforme: hechos. Falta: claves de Turnstile, SMTP propio, plantillas de Supabase con
     `{{ .Token }}` y prueba real.
   Revisar: quien entra con Google sin invitación es rechazado, pero queda en `auth.users`.
 - [ ] **F5 Avisos por usuario**: correo, con la tabla `notifications`.

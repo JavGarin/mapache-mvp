@@ -50,6 +50,7 @@ def cliente(db: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(web, "connect", lambda *_: open_db(db))
     monkeypatch.setattr(web, "_CACHE", None)
     login._CACHE_SESIONES.clear()
+    login._INTENTOS.clear()
     with patch.object(web, "load_config", MagicMock(side_effect=web.ConfigError("x"))):
         yield TestClient(
             web.app, base_url="http://127.0.0.1:8000", follow_redirects=False
@@ -159,11 +160,33 @@ def test_correo_invalido(cliente: TestClient, correo: str) -> None:
     enviar.assert_not_called()
 
 
-def test_fallo_al_enviar_se_explica(cliente: TestClient) -> None:
+def test_fallo_al_enviar_no_delata_a_un_invitado(
+    cliente: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Un límite de envíos solo le ocurre a quien está invitado."""
     with patch.object(login, "enviar_codigo", side_effect=AuthError("Espera.")):
-        resp = cliente.post("/auth/codigo", json={"correo": "ana@pyme.cl"})
-    assert resp.status_code == 503
-    assert resp.json()["detail"] == "Espera."
+        si = cliente.post("/auth/codigo", json={"correo": "ana@pyme.cl"})
+    no = cliente.post("/auth/codigo", json={"correo": "otra@pyme.cl"})
+    assert (si.status_code, si.json()) == (no.status_code, no.json())
+    assert si.status_code == 200
+    assert "No se envió el código" in caplog.text
+    assert "ana@pyme.cl" not in caplog.text
+
+
+def test_el_envio_ocurre_despues_de_responder(cliente: TestClient) -> None:
+    """Esperar a Supabase haría más lenta la respuesta de un invitado."""
+    tareas = MagicMock()
+    datos = login.PedirCodigo(correo="ana@pyme.cl")
+    with patch.object(login, "enviar_codigo") as enviar:
+        login.pedir_codigo(datos, tareas)
+    enviar.assert_not_called()
+    tareas.add_task.assert_called_once()
+
+
+def test_pagina_permite_reenviar_el_codigo(cliente: TestClient) -> None:
+    html = cliente.get("/").text
+    assert 'id="reenviarBtn"' in html
+    assert "correo no deseado" in html
 
 
 def test_entrar_con_codigo_crea_sesion_protegida(cliente: TestClient, db: Path) -> None:
@@ -197,6 +220,58 @@ def test_codigo_incorrecto(cliente: TestClient) -> None:
         )
     assert resp.status_code == 400
     assert login.COOKIE not in cliente.cookies
+
+
+def _probar_codigo(cliente: TestClient, correo: str = "ana@pyme.cl"):
+    return cliente.post("/auth/verificar", json={"correo": correo, "codigo": "000000"})
+
+
+@pytest.mark.parametrize("correo", ["ana@pyme.cl", "otra@pyme.cl"])
+def test_adivinar_codigos_se_corta(cliente: TestClient, correo: str) -> None:
+    """Mismo límite con o sin invitación, y escribir distinto no lo evita."""
+    with (
+        patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")) as v,
+        patch("mapache.login.time.monotonic", return_value=1000.0) as reloj,
+    ):
+        for _ in range(login.MAX_INTENTOS):
+            assert _probar_codigo(cliente, correo).status_code == 400
+        resp = _probar_codigo(cliente, f" {correo.upper()}")
+        assert resp.status_code == 429
+        assert "15 minutos" in resp.json()["detail"]
+        assert v.call_count == login.MAX_INTENTOS
+        assert _probar_codigo(cliente, "beto@pyme.cl").status_code == 400
+        reloj.return_value += login.VENTANA_INTENTOS
+        assert _probar_codigo(cliente, correo).status_code == 400
+
+
+def test_pedir_otro_codigo_no_reinicia_los_intentos(cliente: TestClient) -> None:
+    with (
+        patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")),
+        patch.object(login, "enviar_codigo"),
+    ):
+        for _ in range(login.MAX_INTENTOS):
+            _probar_codigo(cliente)
+        cliente.post("/auth/codigo", json={"correo": "ana@pyme.cl"})
+        assert _probar_codigo(cliente).status_code == 429
+
+
+def test_entrar_reinicia_los_intentos(cliente: TestClient) -> None:
+    with patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")):
+        for _ in range(login.MAX_INTENTOS - 1):
+            _probar_codigo(cliente)
+    assert _entrar(cliente).status_code == 200
+    assert login._INTENTOS == {}
+
+
+def test_intentos_viejos_no_ocupan_memoria(cliente: TestClient) -> None:
+    with (
+        patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")),
+        patch("mapache.login.time.monotonic", return_value=1000.0) as reloj,
+    ):
+        _probar_codigo(cliente, "a@pyme.cl")
+        reloj.return_value += login.VENTANA_INTENTOS
+        _probar_codigo(cliente, "b@pyme.cl")
+    assert list(login._INTENTOS) == ["b@pyme.cl"]
 
 
 def test_no_invitado_no_entra_aunque_el_codigo_sirva(cliente: TestClient) -> None:

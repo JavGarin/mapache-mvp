@@ -31,9 +31,13 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   las dos, la web responde 500: nunca queda abierta por error.
 - Con login, `/` muestra la página de acceso y la API responde 401 si no hay sesión.
 - Entran solo los correos de `invitados` (`python -m scripts.invitar`). Pedir un código con
-  un correo no invitado da la misma respuesta, sin enviar nada.
-- El código por correo necesita plantillas de Supabase con `{{ .Token }}` (requieren SMTP
-  propio). Sin ellas, usar solo Google.
+  un correo no invitado da la misma respuesta, sin enviar nada. El envío ocurre después de
+  responder y un fallo solo queda en el registro: no delata a un invitado. La página permite
+  reenviar el código tras 60 s.
+- Cada correo puede probar 5 códigos cada 15 minutos, con o sin invitación; pedir otro
+  código no reinicia la cuenta. Se guarda en memoria: la web corre en un solo proceso.
+- El código por correo necesita en Supabase un SMTP propio (incluido en el plan gratuito) y
+  la plantilla `supabase/plantillas/codigo.html`. Sin eso, usar solo Google.
 - Retirar una invitación cierra sus sesiones (hasta 60 s por la caché). "Salir" cierra la
   sesión en el servidor.
 - **Datos de cada persona** (solo con login; la persona sale de la sesión): los intereses se

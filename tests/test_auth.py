@@ -245,3 +245,12 @@ def test_verificar_humano_rechaza_ante_la_duda(efecto: dict) -> None:
         verificar_humano(CON_TURNSTILE, "ficha")
     assert "secreta-t" not in str(exc.value)
     assert exc.value.__cause__ is None
+
+
+def test_envio_rechazado_no_se_confunde_con_un_codigo_malo() -> None:
+    """Pasa, por ejemplo, si falta configurar el SMTP en Supabase."""
+    with patch("requests.post", return_value=_resp(400)):
+        with pytest.raises(AuthError, match="SMTP") as exc:
+            enviar_codigo(CFG, "ana@pyme.cl")
+    assert not isinstance(exc.value, CodigoInvalido)
+    assert "ana@pyme.cl" not in str(exc.value)

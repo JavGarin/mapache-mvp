@@ -152,7 +152,12 @@ def canjear_codigo(cfg: AuthConfig, codigo: str, verificador: str) -> Identidad:
 
 def enviar_codigo(cfg: AuthConfig, correo: str) -> None:
     """Pide a Supabase que envíe un código de un solo uso."""
-    _post(cfg, "otp", {"email": correo, "create_user": True})
+    try:
+        _post(cfg, "otp", {"email": correo, "create_user": True})
+    except CodigoInvalido:
+        raise AuthError(
+            "Supabase rechazó el envío. Revisa el SMTP y los registros de Auth."
+        ) from None
 
 
 def verificar_codigo(cfg: AuthConfig, correo: str, codigo: str) -> Identidad:
