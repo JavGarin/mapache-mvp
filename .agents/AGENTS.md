@@ -33,6 +33,7 @@ src/mapache/{__main__,config,client,compra_agil,matcher,store,notifier,pipeline,
              web,auth,cuentas,login,mis_datos}.py
 tests/            # espeja src/; fixtures en tests/fixtures; archivos solo en tmp_path
 supabase/migrations/  # esquema PostgreSQL versionado (aplicar antes de desplegar)
+                      # nombre = versión que registra Supabase al aplicarla (list_migrations)
 scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms, probe) e invitar
 config.yaml       # keywords y parámetros (versionado) · .env → secretos (ignorado)
 .github/workflows/run.yml   # cron Telegram
