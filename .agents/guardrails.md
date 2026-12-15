@@ -9,6 +9,8 @@
 - Login: usar solo la clave publicable de Supabase. El secreto de Google va directo al panel
   de Supabase. Nunca registrar tokens de sesión ni códigos de acceso.
 - `TURNSTILE_SECRET_KEY` solo en `.env` o en los secretos del hosting.
+- El token de GitHub que usa pg_cron (`github_dispatch_token`) vive solo en Vault de
+  Supabase: fine-grained, solo este repo, "Actions: Read and write". Nunca en migraciones.
 - `DATABASE_URL` contiene la contraseña de Supabase: solo `.env` / GitHub Secrets, nunca
   en logs. Tablas con RLS activo y sin políticas; no exponer la `service_role` key.
 

@@ -288,6 +288,19 @@ def test_migracion_postgres_cubre_tablas_y_rls() -> None:
         assert f"add column if not exists {columna}" in sql
 
 
+def test_migracion_cron_dispara_el_workflow_con_token_de_vault() -> None:
+    """pg_cron dispara run.yml a las 11:17 y 23:17 UTC; el token sale de Vault."""
+    migs = (Path(__file__).parent.parent / "supabase/migrations").glob("*.sql")
+    sql = next(m for m in migs if "cron.schedule" in m.read_text(encoding="utf-8"))
+    texto = sql.read_text(encoding="utf-8")
+    assert "'17 11,23 * * *'" in texto
+    assert "/repos/JavGarin/mapache-mvp/actions/workflows/run.yml/dispatches" in texto
+    assert "vault.decrypted_secrets" in texto
+    assert "name = 'github_dispatch_token'" in texto
+    assert '"ref": "main"' in texto
+    assert "github_pat_" not in texto and "ghp_" not in texto
+
+
 def test_listar_abiertos_filtra_ordena_y_fecha(db: sqlite3.Connection) -> None:
     sync = "2026-10-29T11:00:00+00:00"
     lics = [

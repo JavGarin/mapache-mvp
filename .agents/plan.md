@@ -65,7 +65,11 @@ Por fases: no empezar una sin aprobar la anterior.
     sin dominio propio. En https://mapacheapp-three.vercel.app;
     el usuario entró con Google desde el computador y el teléfono. El plan gratuito es solo para uso no
     comercial: pasar a uno de pago antes de cobrar.
-  - [ ] F4c: corridas puntuales (decidir tras la revisión del 2026-12-15).
+  - [ ] F4c: corridas puntuales. El cron de GitHub parte 0,5 a 11 h tarde y se salta
+    horarios (revisado el 2026-12-15). Decidido: pg_cron de Supabase dispara run.yml por
+    `workflow_dispatch` a las 11:17 y 23:17 UTC; token de GitHub en Vault. Migración
+    `20261215194254` aplicada; token en Vault (vence el 2027-12-15, renovar antes).
+    Falta: ver dos corridas puntuales y entonces quitar `schedule` de run.yml.
   - [ ] F4d: código por correo con Supabase Auth (open source, MIT; evaluado el 2026-12-14
     frente a Keycloak, ZITADEL y Ory Kratos, que exigen operar otro servidor). Reenvío,
     respuesta uniforme, SMTP (Gmail, para probar) y plantillas: hechos. Probado con un correo real
