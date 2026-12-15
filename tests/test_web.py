@@ -21,7 +21,12 @@ from mapache.store import (
     upsert_compras_agiles,
     upsert_licitaciones,
 )
-from mapache.web import app, format_cierre_info, format_santiago_now
+from mapache.web import (
+    app,
+    format_cierre_info,
+    format_santiago_now,
+    proxima_revision,
+)
 
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
 AHORA = datetime(2026, 10, 29, 12, 0, 0, tzinfo=TZ_SANTIAGO)
@@ -143,6 +148,44 @@ def test_format_cierre_info_cases() -> None:
     assert res_cerrada["is_closed"] is True
 
 
+@pytest.mark.parametrize(
+    ("cierre", "grupo"),
+    [
+        (datetime(2026, 10, 29, 23, 59, tzinfo=TZ_SANTIAGO), "hoy"),
+        (datetime(2026, 10, 30, 9, tzinfo=TZ_SANTIAGO), "semana"),
+        (datetime(2026, 11, 5, 23, tzinfo=TZ_SANTIAGO), "semana"),
+        (datetime(2026, 11, 6, 0, 1, tzinfo=TZ_SANTIAGO), "despues"),
+        (None, "sin_fecha"),
+    ],
+)
+def test_format_cierre_info_agrupa_por_cierre(
+    cierre: datetime | None, grupo: str
+) -> None:
+    """Hoy, próximos 7 días (calendario de Chile), más adelante o sin fecha."""
+    assert format_cierre_info(cierre, now_dt=AHORA)["grupo"] == grupo
+
+
+@pytest.mark.parametrize(
+    ("ahora", "texto"),
+    [
+        (AHORA, "hoy a las 20:17"),  # 12:00 en Chile = 15:00 UTC
+        (datetime(2026, 10, 29, 2, tzinfo=TZ_SANTIAGO), "hoy a las 08:17"),
+        (datetime(2026, 10, 29, 20, 17, tzinfo=TZ_SANTIAGO), "mañana a las 08:17"),
+        (datetime(2026, 10, 29, 21, tzinfo=TZ_SANTIAGO), "mañana a las 08:17"),
+    ],
+)
+def test_proxima_revision_en_hora_de_chile(ahora: datetime, texto: str) -> None:
+    assert proxima_revision(ahora) == texto
+
+
+def test_horario_de_revision_coincide_con_pg_cron() -> None:
+    """La web anuncia el mismo horario que agenda la migración de pg_cron."""
+    sql = Path("supabase/migrations/20261215194254_f4c_cron_dispara_workflow.sql")
+    minuto, horas = re.search(r"'(\d+) ([\d,]+) \* \* \*'", sql.read_text()).groups()
+    esperado = tuple((int(h), int(minuto)) for h in horas.split(","))
+    assert web_module.HORARIO_INGESTA_UTC == esperado
+
+
 def test_format_cierre_info_convierte_utc_a_santiago() -> None:
     """La base guarda UTC; la web muestra hora de Chile (UTC-3 en noviembre)."""
     res = format_cierre_info(datetime(2026, 11, 3, 11, tzinfo=UTC), now_dt=AHORA)
@@ -157,13 +200,13 @@ def test_format_santiago_now() -> None:
 
 
 def test_index_html_renders() -> None:
-    """GET / responde 200 con HTML, título Mapache, botón Actualizar y filtro."""
+    """GET / responde 200 con HTML, título Mapache, botón Reintentar y filtro."""
     client = TestClient(app)
     resp = client.get("/")
     assert resp.status_code == 200
     assert "text/html" in resp.headers["content-type"]
     assert "Mapache" in resp.text
-    assert "Actualizar" in resp.text
+    assert "Reintentar" in resp.text
     assert "filterInput" in resp.text
     assert "Copiar enlace" in resp.text
     assert "pixelated" in resp.text
@@ -213,6 +256,13 @@ def test_search_lee_licitaciones_abiertas_de_la_base(connect_mock: MagicMock) ->
     assert lic["items"][0]["cierre_fmt"] == "29 oct 2026, 20:00"
     assert lic["items"][0]["url"] == SAMPLE_LICS[1].url
     assert lic["items"][2]["cierre_fmt"] == "Cierre: no informado"
+
+
+def test_search_informa_grupo_y_proxima_revision(connect_mock: MagicMock) -> None:
+    data = _buscar()
+    grupos = [it["grupo"] for it in data["licitaciones"]["items"]]
+    assert grupos == ["hoy", "semana", "sin_fecha"]
+    assert data["proxima_revision"] == "hoy a las 20:17"
 
 
 def test_search_lee_compras_agiles_de_la_base(connect_mock: MagicMock) -> None:
@@ -499,7 +549,8 @@ def test_index_se_puede_recorrer_con_lector_y_teclado() -> None:
     assert '<main id="contenido"' in html
     assert '<h2 class="sr-only">Resultados</h2>' in html
     assert '<ul class="list" role="list">' in html
-    assert '<h3 class="card-title">' in html
+    assert '<h3 class="grupo">' in html
+    assert '<h4 class="card-title">' in html
     assert 'id="anuncio" class="sr-only" role="status"' in html
     assert 'id="filtrados" class="muted" role="status"' in html
     assert "(se abre en otra pesta\u00f1a)" in html
@@ -525,3 +576,5 @@ def test_estilo_respeta_preferencias_y_tactil() -> None:
     assert "transition" in animado
     assert "forced-colors: active" in estilo
     assert "--tactil: 44px" in estilo
+    assert ":active" in animado  # el botón se hunde al presionarlo
+    assert "tabular-nums" in estilo
