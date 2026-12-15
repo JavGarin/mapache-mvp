@@ -107,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         database_url = "" if args.db else os.environ.get("DATABASE_URL", "").strip()
         conn = connect(database_url, Path(args.db or "state.db"))
         logger.info("Base de datos: %s", "Supabase" if database_url else "SQLite")
+        enviadas_ca = 0
         try:
             result = run_pipeline(
                 config=config,
@@ -126,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
                 except CompraAgilError as exc:
                     logger.warning("Compra Ágil no sincronizada: %s", exc)
                 else:
-                    notificar_compra_agil(
+                    enviadas_ca = notificar_compra_agil(
                         conn,
                         items_ca,
                         config,
@@ -147,7 +148,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"nuevas: {result.new_matched}, emitidas en consola: {result.sent}"
             )
         else:
-            logger.info("Notificaciones enviadas: %d", result.sent)
+            logger.info(
+                "Notificaciones enviadas: %d (licitaciones: %d, Compra Ágil: %d)",
+                result.sent + enviadas_ca,
+                result.sent,
+                enviadas_ca,
+            )
 
         return 0
 
