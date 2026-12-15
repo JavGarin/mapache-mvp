@@ -19,8 +19,9 @@ licitaciones nuevas con **enlace directo** a la ficha. Rápido, simple, cero fri
   API no deben crecer con la cantidad de usuarios).
 - No construir multiusuario/pagos/auth hasta que esté en `plan.md`.
 
-## Stack (no cambiar ni agregar dependencias sin justificarlo en progress.md)
-Python 3.12 · `requests` · `PyYAML` · `fastapi` · `uvicorn` · `psycopg` · `pytest` · `ruff`.
+## Stack (cambiarlo o agregar dependencias: preguntar primero y justificarlo en progress.md)
+Python 3.12 · `requests` · `PyYAML` · `fastapi` · `uvicorn` · `psycopg` · `tzdata`
+(zona horaria en Windows) · dev: `pytest` · `ruff` · `httpx`/`httpx2` (para `TestClient`).
 Base de datos: **Supabase (PostgreSQL)** vía `DATABASE_URL` (pooler, modo sesión);
 sin `DATABASE_URL`, SQLite local `state.db`. SQL portable en `store.py`; esquema
 Postgres en `supabase/migrations/` (RLS activo). Tests: siempre SQLite, nunca Supabase.
@@ -34,7 +35,8 @@ src/mapache/{__main__,config,client,compra_agil,matcher,store,notifier,pipeline,
 tests/            # espeja src/; fixtures en tests/fixtures; archivos solo en tmp_path
 supabase/migrations/  # esquema PostgreSQL versionado (aplicar antes de desplegar)
                       # nombre = versión que registra Supabase al aplicarla (list_migrations)
-scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms, probe) e invitar
+scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms,
+                  # probe_compra_agil) e invitar
 app.py · vercel.json  # entrada y región de Vercel
 config.yaml       # keywords y parámetros (versionado) · .env → secretos (ignorado)
 .github/workflows/run.yml   # ingesta + Telegram (horario: pg_cron en Supabase)
