@@ -207,6 +207,7 @@ def test_index_html_renders() -> None:
     assert "text/html" in resp.headers["content-type"]
     assert "Mapache" in resp.text
     assert "Reintentar" in resp.text
+    assert "Coincide con" in resp.text
     assert "filterInput" in resp.text
     assert "Copiar enlace" in resp.text
     assert "pixelated" in resp.text
@@ -263,6 +264,19 @@ def test_search_informa_grupo_y_proxima_revision(connect_mock: MagicMock) -> Non
     grupos = [it["grupo"] for it in data["licitaciones"]["items"]]
     assert grupos == ["hoy", "semana", "sin_fecha"]
     assert data["proxima_revision"] == "hoy a las 20:17"
+
+
+def test_search_dice_con_que_palabra_coincide(connect_mock: MagicMock) -> None:
+    """Primera frase del rubro que coincide; también las palabras propias."""
+    data = _buscar()
+    assert [it["coincide"] for it in data["licitaciones"]["items"]] == [
+        "web",
+        "web",
+        "software",
+    ]
+    assert data["compra_agil"]["items"][0]["coincide"] == "sitio web"
+    propias = _con_intereses(rubros=[], incluir=["papel"])
+    assert [it["coincide"] for it in propias["licitaciones"]["items"]] == ["papel"]
 
 
 def test_search_lee_compras_agiles_de_la_base(connect_mock: MagicMock) -> None:

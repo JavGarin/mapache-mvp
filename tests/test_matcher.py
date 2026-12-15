@@ -6,7 +6,7 @@ y falsos positivos típicos de coincidencia parcial de palabra.
 
 import pytest
 
-from mapache.matcher import matches, normalize
+from mapache.matcher import coincidencia, matches, normalize
 
 # ---------------------------------------------------------------------------
 # Listas de keywords del config.yaml real
@@ -274,3 +274,16 @@ def test_plurales_especificacion_tarea2() -> None:
     assert matches("aplicaciones web", ["aplicacion web"], []) is True
     assert matches("webinars", ["web"], []) is False
     assert matches("Webinar", ["web"], []) is False
+
+
+def test_coincidencia_devuelve_la_primera_frase_que_coincide() -> None:
+    """Dice por qué apareció: la frase tal como está en la configuración."""
+    nombre = "Desarrollo de Sistemas Informáticos y sitio web"
+    assert coincidencia(nombre, ["app", "sistema informático", "web"], []) == (
+        "sistema informático"
+    )
+
+
+def test_coincidencia_none_si_no_hay_include_o_hay_exclude() -> None:
+    assert coincidencia("Compra de resmas", ["web"], []) is None
+    assert coincidencia("Curso webinar web", ["web"], ["curso"]) is None
