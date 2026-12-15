@@ -1,9 +1,9 @@
 # AGENTS.md — Punto de entrada (léeme primero)
 
 **mapache**: monitor de compras públicas (Mercado Público / ChileCompra).
-1. Job programado (GitHub Actions, 11:17 y 23:17 UTC) que notifica licitaciones nuevas a
-   Telegram.
-2. Web UI local (FastAPI) para consultar Licitaciones y Compra Ágil v2.
+1. Job en GitHub Actions (`run.yml`) que ingesta y avisa por Telegram. Lo dispara pg_cron
+   de Supabase a las 11:17 y 23:17 UTC; el `schedule` de GitHub es respaldo (se atrasa).
+2. Web (FastAPI) para consultar Licitaciones y Compra Ágil v2: local y en Vercel.
 
 ## Qué leer y cuándo
 - Siempre: este archivo y `guardrails.md` (seguridad y términos de la API).
@@ -37,7 +37,7 @@ supabase/migrations/  # esquema PostgreSQL versionado (aplicar antes de desplega
 scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms, probe) e invitar
 app.py · vercel.json  # entrada y región de Vercel
 config.yaml       # keywords y parámetros (versionado) · .env → secretos (ignorado)
-.github/workflows/run.yml   # cron Telegram
+.github/workflows/run.yml   # ingesta + Telegram (horario: pg_cron en Supabase)
 .github/workflows/ci.yml    # verify.sh en cada push/PR
 ```
 

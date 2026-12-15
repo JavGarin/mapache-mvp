@@ -46,6 +46,14 @@ mes sin salir del plan gratuito mientras dure el piloto.
 - Todo cambio que agregue lecturas o escrituras a Supabase estima su costo mensual en
   `progress.md`. Revisar el uso en el panel de Supabase cada semana del piloto.
 
+## Migraciones y merge
+- La rama de producción de Supabase está enlazada a `main` de GitHub (visto el
+  2026-12-15 con `list_branches`). No está confirmado si un merge aplica migraciones
+  nuevas a producción: tratarlo como si sí.
+- Por eso, antes de fusionar un PR con migración: aplicarla con aprobación del usuario y
+  renombrar el archivo a la versión registrada (`list_migrations`). Así la integración
+  no encuentra nada nuevo que aplicar. Un PR con migración sin aplicar no se fusiona.
+
 ## Cuándo detenerse y preguntar
 Campo de API distinto al esperado · URL de ficha no verificada · cambio de stack o
 dependencia nueva · algo que requiera credenciales reales · aplicar migraciones o
