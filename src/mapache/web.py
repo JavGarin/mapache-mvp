@@ -36,11 +36,19 @@ from mapache.login import router as login_router
 from mapache.matcher import matches, normalize
 from mapache.mis_datos import Intereses, anotar_busqueda
 from mapache.mis_datos import router as mis_datos_router
-from mapache.store import Catalogo, ItemGuardado, connect, listar_abiertos
+from mapache.store import (
+    Catalogo,
+    ItemGuardado,
+    connect,
+    listar_abiertos,
+    marca_ingesta,
+)
 
 logger = logging.getLogger(__name__)
 
-CACHE_TTL_SECONDS = 300  # 5 minutos
+# Cada 5 min solo se consulta la marca de ingesta; el catálogo (~1,2 MB) se relee
+# solo si cambió: el egress de Supabase es el límite (guardrails.md).
+CACHE_TTL_SECONDS = 300
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
 
 MESES_ES = [
@@ -62,8 +70,8 @@ MESES_ES = [
 
 SIN_DATOS = "A\u00fan no hay datos guardados. Ejecuta el bot: python -m mapache"
 
-# (instante monotónico de lectura, catálogo por fuente)
-_CACHE: tuple[float, dict[str, Catalogo]] | None = None
+# (instante monotónico de la última revisión, marca de ingesta, catálogo por fuente)
+_CACHE: tuple[float, tuple[tuple[str, str], ...], dict[str, Catalogo]] | None = None
 
 
 @asynccontextmanager
@@ -1121,21 +1129,25 @@ def index(request: Request, aviso: str | None = None) -> HTMLResponse:
 
 
 def _catalogos() -> dict[str, Catalogo]:
-    """Lee ambas fuentes de la base, con caché breve en memoria."""
+    """Lee ambas fuentes de la base; las relee solo si hubo una ingesta nueva."""
     global _CACHE
 
     if _CACHE is not None and time.monotonic() - _CACHE[0] < CACHE_TTL_SECONDS:
-        return _CACHE[1]
+        return _CACHE[2]
 
     now = _ahora().astimezone(UTC).isoformat()
     database_url = os.environ.get("DATABASE_URL", "").strip()
     with closing(connect(database_url, Path("state.db"))) as conn:
+        marca = marca_ingesta(conn)
+        if _CACHE is not None and _CACHE[1] == marca:
+            _CACHE = (time.monotonic(), marca, _CACHE[2])
+            return _CACHE[2]
         datos = {
             fuente: listar_abiertos(conn, fuente, now=now)
             for fuente in ("licitacion", "compra_agil")
         }
     if all(cat.actualizado for cat in datos.values()):
-        _CACHE = (time.monotonic(), datos)
+        _CACHE = (time.monotonic(), marca, datos)
     return datos
 
 

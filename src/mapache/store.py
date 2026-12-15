@@ -284,6 +284,14 @@ def _a_datetime(valor: Any) -> datetime | None:
     return datetime.fromisoformat(valor) if isinstance(valor, str) else valor
 
 
+def marca_ingesta(conn: Conn) -> tuple[tuple[str, str], ...]:
+    """Última ingesta por fuente: cambia solo cuando el bot guarda datos nuevos."""
+    rows = conn.execute(
+        "SELECT source, MAX(last_seen_at) FROM items GROUP BY source"
+    ).fetchall()
+    return tuple(sorted((source, str(ultimo)) for source, ultimo in rows))
+
+
 def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
     """Devuelve los ítems sin cerrar de ``source``, por cierre (sin fecha al final).
 

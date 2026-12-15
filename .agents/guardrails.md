@@ -38,7 +38,7 @@ mes sin salir del plan gratuito mientras dure el piloto.
   al mes, 50.000 MAU, 2 proyectos activos; se pausa tras 1 semana sin actividad.
 - Egress primero: una lectura completa del catálogo pesa ~1,2 MB (5.512 filas abiertas,
   2026-12-15). Releerlo cada 5 min todo el día serían ~11 GB al mes: no cabe. El catálogo
-  solo cambia con cada ingesta: releerlo solo cuando cambie la ingesta, no por reloj.
+  solo cambia con cada ingesta: se relee solo cuando cambia `marca_ingesta`, no por reloj.
 - Ninguna acción del usuario (buscar, filtrar, "Actualizar") debe leer el catálogo
   completo desde Supabase: se sirve de la caché. Lecturas por usuario, solo de sus filas.
 - Base: 16 MB el 2026-12-15, crece ~1 MB/día (`items`). Antes de 250 MB, purgar ítems

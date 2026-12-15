@@ -15,7 +15,12 @@ import mapache.web as web_module
 from mapache.client import Licitacion
 from mapache.compra_agil import CompraAgil
 from mapache.config import CompraAgilConfig, ConfigError, Perfil
-from mapache.store import open_db, upsert_compras_agiles, upsert_licitaciones
+from mapache.store import (
+    listar_abiertos,
+    open_db,
+    upsert_compras_agiles,
+    upsert_licitaciones,
+)
 from mapache.web import app, format_cierre_info, format_santiago_now
 
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
@@ -252,6 +257,39 @@ def test_search_cache_evita_releer_la_base(connect_mock: MagicMock) -> None:
         reloj.return_value += web_module.CACHE_TTL_SECONDS
         _buscar()
         assert connect_mock.call_count == 2
+
+
+def test_search_cache_no_relee_el_catalogo_si_no_hubo_ingesta(
+    connect_mock: MagicMock,
+) -> None:
+    """Vencida la caché, solo consulta la marca de ingesta (egress mínimo)."""
+    with (
+        patch("mapache.web.time.monotonic", return_value=1000.0) as reloj,
+        patch("mapache.web.listar_abiertos", wraps=listar_abiertos) as lectura,
+    ):
+        _buscar()
+        assert lectura.call_count == 2  # una por fuente
+        reloj.return_value += web_module.CACHE_TTL_SECONDS
+        _buscar()
+        assert connect_mock.call_count == 2
+        assert lectura.call_count == 2
+
+
+def test_search_cache_relee_el_catalogo_tras_una_ingesta(
+    connect_mock: MagicMock, db_path: Path
+) -> None:
+    with (
+        patch("mapache.web.time.monotonic", return_value=1000.0) as reloj,
+        patch("mapache.web.listar_abiertos", wraps=listar_abiertos) as lectura,
+    ):
+        _buscar()
+        conn = open_db(db_path)
+        upsert_compras_agiles(conn, SAMPLE_CA, now="2026-10-29T23:00:00+00:00")
+        conn.close()
+        reloj.return_value += web_module.CACHE_TTL_SECONDS
+        data = _buscar()
+        assert lectura.call_count == 4
+    assert data["compra_agil"]["fetched_at"] == "29 oct 2026, 20:00"
 
 
 def test_search_cache_no_muestra_lo_que_cerro_despues(connect_mock: MagicMock) -> None:
