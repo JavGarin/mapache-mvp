@@ -57,4 +57,5 @@ mes sin salir del plan gratuito mientras dure el piloto.
 ## Cuándo detenerse y preguntar
 Campo de API distinto al esperado · URL de ficha no verificada · cambio de stack o
 dependencia nueva · algo que requiera credenciales reales · aplicar migraciones o
-escribir/borrar datos en Supabase.
+escribir/borrar datos en Supabase · crear, cambiar o borrar secretos de Vault o
+trabajos de pg_cron (los tokens los pone el usuario, nunca pasan por el chat).
