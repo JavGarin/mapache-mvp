@@ -189,6 +189,22 @@ def test_cli_ejecucion_real_sincroniza_compra_agil(
     assert sync.call_count == 1
 
 
+def test_cli_total_final_suma_licitaciones_y_compra_agil(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Corrida del 2026-12-15: 5 licitaciones y 8 de Compra Ágil decían "5"."""
+    import mapache.__main__ as cli
+
+    _stub_cli(monkeypatch, tmp_path)
+    cli.run_pipeline.return_value = MagicMock(sent=5, seeded=0)
+    cli.notificar_compra_agil.return_value = 8
+    with caplog.at_level("INFO", logger="mapache"):
+        assert cli.main(["--db", str(tmp_path / "s.db")]) == 0
+    assert (
+        "Notificaciones enviadas: 13 (licitaciones: 5, Compra Ágil: 8)" in caplog.text
+    )
+
+
 def test_cli_fallo_compra_agil_no_rompe_licitaciones(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
