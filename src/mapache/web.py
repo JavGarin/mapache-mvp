@@ -14,7 +14,7 @@ import os
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html import escape
 from pathlib import Path
 from typing import Annotated, Any
@@ -50,6 +50,9 @@ logger = logging.getLogger(__name__)
 # solo si cambió: el egress de Supabase es el límite (guardrails.md).
 CACHE_TTL_SECONDS = 300
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
+# Horas (UTC) en que pg_cron dispara la ingesta; igual que la migración
+# 20261215194254_f4c_cron_dispara_workflow.sql (lo verifica un test).
+HORARIO_INGESTA_UTC = ((11, 17), (23, 17))
 
 MESES_ES = [
     "",
@@ -113,6 +116,20 @@ def format_santiago_now(now_dt: datetime | None = None) -> str:
     return f"{dt.day} {mes} {dt.year}, {dt.strftime('%H:%M')}"
 
 
+def proxima_revision(now_dt: datetime) -> str:
+    """Próxima ingesta programada, en hora de Chile: "hoy a las 20:17"."""
+    now = now_dt.astimezone(UTC)
+    candidatos = [
+        now.replace(hour=h, minute=m, second=0, microsecond=0) + timedelta(days=d)
+        for d in (0, 1)
+        for h, m in HORARIO_INGESTA_UTC
+    ]
+    siguiente = min(c for c in candidatos if c > now).astimezone(TZ_SANTIAGO)
+    dias = (siguiente.date() - now_dt.astimezone(TZ_SANTIAGO).date()).days
+    dia = "hoy" if dias == 0 else "mañana"
+    return f"{dia} a las {siguiente.strftime('%H:%M')}"
+
+
 def _ahora() -> datetime:
     """Hora actual en Chile (reemplazable en tests)."""
     return datetime.now(TZ_SANTIAGO)
@@ -129,6 +146,7 @@ def format_cierre_info(
     - relative: "cierra hoy", "cierra mañana", "en N días", "cerrada" o None
     - is_closed: bool
     - is_urgent: bool (True si cierra en menos de 24 horas y no está cerrada)
+    - grupo: "hoy", "semana" (1 a 7 días), "despues", "sin_fecha" o "cerrada"
     """
     now = now_dt if now_dt is not None else datetime.now(TZ_SANTIAGO)
     if now.tzinfo is None:
@@ -142,6 +160,7 @@ def format_cierre_info(
             "relative": None,
             "is_closed": False,
             "is_urgent": False,
+            "grupo": "sin_fecha",
         }
 
     cierre_dt = cierre.astimezone(TZ_SANTIAGO)
@@ -161,6 +180,7 @@ def format_cierre_info(
             "relative": "cerrada",
             "is_closed": True,
             "is_urgent": False,
+            "grupo": "cerrada",
         }
 
     # Diferencia por fechas calendario en zona Santiago
@@ -180,6 +200,7 @@ def format_cierre_info(
         "relative": relative,
         "is_closed": False,
         "is_urgent": is_urgent,
+        "grupo": "hoy" if days_diff == 0 else "semana" if days_diff <= 7 else "despues",
     }
 
 
@@ -337,6 +358,10 @@ _HTML_STYLE = """
       border-radius: 10px;
     }
     .card-title { font-size: 1.05rem; line-height: 1.35; }
+    .grupo { font-size: 1rem; margin: 20px 0 8px; }
+    .grupo:first-child { margin-top: 0; }
+    .grupo .muted { font-weight: 400; }
+    .cierre, .card .muted, .tab-btn span { font-variant-numeric: tabular-nums; }
     .card-title a { display: inline-block; padding: 4px 0; }
     .card-title a:hover { text-decoration-thickness: 2px; }
     /* Se ve primero; en el código va después del título, que lo presenta. */
@@ -364,7 +389,12 @@ _HTML_STYLE = """
       color: var(--text); border-bottom-color: var(--primary);
     }
     @media (prefers-reduced-motion: no-preference) {
-      .btn-primary, .btn-sec { transition: background-color 0.15s ease; }
+      .btn-primary, .btn-sec {
+        transition: background-color 0.15s ease, transform 0.1s ease;
+      }
+      .btn-primary:active, .btn-sec:active, .chips button:active {
+        transform: translateY(1px);
+      }
     }
     @media (forced-colors: active) {
       .tab-btn { border-bottom-color: Canvas; }
@@ -465,8 +495,8 @@ _HTML_BODY = """\
 
     <div class="pie busqueda">
       <p id="conteo" class="conteo" role="status" aria-live="polite"></p>
-      <button id="searchBtn" type="button" class="btn-sec"
-              onclick="actualizar()">Actualizar</button>
+      <button id="searchBtn" type="button" class="btn-sec" hidden
+              onclick="actualizar()">Reintentar</button>
     </div>
     <div id="errorBox" class="error-box" role="alert"></div>
     <p id="anuncio" class="sr-only" role="status"></p>
@@ -855,7 +885,7 @@ _HTML_SCRIPT = """\
 
     function actualizar() {
       if ($('searchBtn').getAttribute('aria-disabled') === 'true') return;
-      $('conteo').textContent = 'Actualizando...';
+      $('conteo').textContent = 'Buscando...';
       buscar();
     }
 
@@ -889,8 +919,11 @@ _HTML_SCRIPT = """\
         if (mio !== turno) return;
         mostrarError('errorBox', '');
         mostrarResultados(data);
+        if (document.activeElement === btn) $('filterInput').focus();
+        btn.hidden = true;  // los datos cambian solo con cada ingesta
       } catch(err) {
         if (mio !== turno) return;
+        btn.hidden = false;
         $('resultados').hidden = true;
         $('conteo').textContent = '';
         mostrarError('errorBox', err.message || 'Error al buscar.');
@@ -911,10 +944,12 @@ _HTML_SCRIPT = """\
         ' Compras \u00c1giles coinciden con tus intereses.';
       $('badgeLic').textContent = lic.matched;
       $('badgeCA').textContent = ca.matched;
+      var proxima = data.proxima_revision
+        ? ' \u00b7 Pr\u00f3xima revisi\u00f3n: ' + data.proxima_revision : '';
       $('fetchedAtLic').textContent =
-        lic.fetched_at ? 'Actualizado: ' + lic.fetched_at : '';
+        lic.fetched_at ? 'Actualizado: ' + lic.fetched_at + proxima : '';
       $('fetchedAtCA').textContent =
-        ca.fetched_at ? 'Actualizado: ' + ca.fetched_at : '';
+        ca.fetched_at ? 'Actualizado: ' + ca.fetched_at + proxima : '';
       mostrarError('errorBoxLic', lic.error);
       mostrarError('errorBoxCA', ca.error);
 
@@ -1001,12 +1036,12 @@ _HTML_SCRIPT = """\
 
     function tarjetaHtml(fuente, it, href, textoCopiar, valor) {
       var nombre = escapeHtml(it.nombre);
-      return '<li class="card"><h3 class="card-title">' + (href
+      return '<li class="card"><h4 class="card-title">' + (href
         ? '<a href="' + escapeHtml(href) +
           '" target="_blank" rel="noopener noreferrer"' + datosFicha(fuente, it) +
           '>' + nombre +
           '<span class="sr-only"> (se abre en otra pestaña)</span></a>'
-        : nombre) + '</h3>' + cierreHtml(it) +
+        : nombre) + '</h4>' + cierreHtml(it) +
         (it.datos ? '<p>' + escapeHtml(it.datos) + '</p>' : '') +
         '<div class="pie"><p class="muted">Código ' + escapeHtml(it.code) + '</p>' +
         '<div class="acciones">' + opinionHtml(fuente, it) +
@@ -1016,11 +1051,23 @@ _HTML_SCRIPT = """\
         '<p class="card-error" role="alert"></p></li>';
     }
 
+    // En el orden de la lista, que ya viene por cierre.
+    var GRUPOS = [
+      ['hoy', 'Cierran hoy'], ['semana', 'Pr\u00f3ximos 7 d\u00edas'],
+      ['despues', 'M\u00e1s adelante'], ['sin_fecha', 'Sin fecha de cierre']
+    ];
+
     function pintarLista(id, todos, visibles, q, vacio, html) {
       $('filtrados').textContent = q && todos.length
         ? visibles.length + ' de ' + todos.length + ' resultados' : '';
       $(id).innerHTML = visibles.length
-        ? '<ul class="list" role="list">' + visibles.map(html).join('') + '</ul>'
+        ? GRUPOS.map(function(g) {
+            var deGrupo = visibles.filter(function(it) { return it.grupo === g[0]; });
+            return deGrupo.length ? '<h3 class="grupo">' + g[1] +
+              ' <span class="muted">(' + deGrupo.length + ')</span></h3>' +
+              '<ul class="list" role="list">' + deGrupo.map(html).join('') + '</ul>'
+              : '';
+          }).join('')
         : '<p class="empty-state muted">' +
           (todos.length ? 'Ningún resultado coincide con el filtro.' : vacio) +
           '</p>';
@@ -1172,6 +1219,7 @@ def _resultado(
                     "cierre_fmt": info["cierre_fmt"],
                     "relative": info["relative"],
                     "is_urgent": info["is_urgent"],
+                    "grupo": info["grupo"],
                 }
             )
     return {
@@ -1262,6 +1310,7 @@ def search(
             **_resultado(datos["compra_agil"], compra_agil_de_interes, now_dt),
             "search_url": cfg.compra_agil.search_url,
         },
+        "proxima_revision": proxima_revision(now_dt),
     }
 
 
