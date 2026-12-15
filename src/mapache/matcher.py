@@ -66,6 +66,19 @@ def _patron(phrase: str) -> re.Pattern[str]:
     return _phrase_re(normalize(phrase))
 
 
+def coincidencia(nombre: str, include: list[str], exclude: list[str]) -> str | None:
+    """Primera frase de ``include`` que coincide con ``nombre``, tal como viene.
+
+    ``None`` si ninguna coincide o si alguna de ``exclude`` coincide (misma lógica
+    que :func:`matches`). Sirve para mostrar por qué apareció un ítem.
+    """
+    text_norm = normalize(nombre)
+    frase = next((f for f in include if _patron(f).search(text_norm)), None)
+    if frase is None or any(_patron(f).search(text_norm) for f in exclude):
+        return None
+    return frase
+
+
 def matches(nombre: str, include: list[str], exclude: list[str]) -> bool:
     """Decide si una licitación es relevante según las listas include/exclude.
 
@@ -84,13 +97,4 @@ def matches(nombre: str, include: list[str], exclude: list[str]) -> bool:
     Returns:
         ``True`` si la licitación debe notificarse, ``False`` en caso contrario.
     """
-    text_norm = normalize(nombre)
-
-    # 1. Debe coincidir con al menos un include
-    include_hit = any(_patron(phrase).search(text_norm) for phrase in include)
-    if not include_hit:
-        return False
-
-    # 2. No debe coincidir con ningún exclude
-    exclude_hit = any(_patron(phrase).search(text_norm) for phrase in exclude)
-    return not exclude_hit
+    return coincidencia(nombre, include, exclude) is not None

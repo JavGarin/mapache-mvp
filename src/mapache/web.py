@@ -33,7 +33,7 @@ from mapache.login import (
     pagina_login,
 )
 from mapache.login import router as login_router
-from mapache.matcher import matches, normalize
+from mapache.matcher import coincidencia, normalize
 from mapache.mis_datos import Intereses, anotar_busqueda
 from mapache.mis_datos import router as mis_datos_router
 from mapache.store import (
@@ -361,6 +361,11 @@ _HTML_STYLE = """
     .grupo { font-size: 1rem; margin: 20px 0 8px; }
     .grupo:first-child { margin-top: 0; }
     .grupo .muted { font-weight: 400; }
+    .coincide { font-size: 0.9rem; color: var(--text-muted); }
+    .coincide span {
+      display: inline-block; padding: 0 10px; border-radius: 22px;
+      background: var(--tag-bg); color: var(--text); font-weight: 600;
+    }
     .cierre, .card .muted, .tab-btn span { font-variant-numeric: tabular-nums; }
     .card-title a { display: inline-block; padding: 4px 0; }
     .card-title a:hover { text-decoration-thickness: 2px; }
@@ -1043,6 +1048,8 @@ _HTML_SCRIPT = """\
           '<span class="sr-only"> (se abre en otra pestaña)</span></a>'
         : nombre) + '</h4>' + cierreHtml(it) +
         (it.datos ? '<p>' + escapeHtml(it.datos) + '</p>' : '') +
+        (it.coincide ? '<p class="coincide">Coincide con: <span>' +
+          escapeHtml(it.coincide) + '</span></p>' : '') +
         '<div class="pie"><p class="muted">Código ' + escapeHtml(it.code) + '</p>' +
         '<div class="acciones">' + opinionHtml(fuente, it) +
         '<button type="button" class="btn-sec" data-val="' + escapeHtml(valor) +
@@ -1199,9 +1206,9 @@ def _catalogos() -> dict[str, Catalogo]:
 
 
 def _resultado(
-    cat: Catalogo, coincide: Callable[[ItemGuardado], bool], now_dt: datetime
+    cat: Catalogo, coincide: Callable[[ItemGuardado], str | None], now_dt: datetime
 ) -> dict[str, Any]:
-    """Filtra un catálogo con ``coincide`` y lo formatea para la página."""
+    """Filtra un catálogo con ``coincide`` (la frase o ``None``) para la página."""
     total = 0
     items = []
     for it in cat.items:
@@ -1209,7 +1216,7 @@ def _resultado(
         if info["is_closed"]:  # cerró mientras estaba en caché
             continue
         total += 1
-        if coincide(it):
+        if frase := coincide(it):
             items.append(
                 {
                     "code": it.code,
@@ -1220,6 +1227,7 @@ def _resultado(
                     "relative": info["relative"],
                     "is_urgent": info["is_urgent"],
                     "grupo": info["grupo"],
+                    "coincide": frase,
                 }
             )
     return {
@@ -1254,15 +1262,17 @@ def _leer_catalogos() -> dict[str, Catalogo]:
 
 def _coincide(
     intereses: Intereses, listas: list[tuple[list[str], list[str]]]
-) -> Callable[[ItemGuardado], bool]:
-    """Filtro por nombre: algún rubro o palabra propia, y ninguna excluida.
+) -> Callable[[ItemGuardado], str | None]:
+    """Frase que hace coincidir el nombre: de algún rubro o propia, sin excluidas.
 
     Cada rubro aplica sus propias exclusiones; las del usuario valen para todo.
     """
     excluir = [p for p in intereses.excluir if normalize(p)]
     incluir = [p for p in intereses.incluir if normalize(p)]
     grupos = [(inc, exc + excluir) for inc, exc in [*listas, (incluir, [])]]
-    return lambda it: any(matches(it.nombre, inc, exc) for inc, exc in grupos)
+    return lambda it: next(
+        (f for inc, exc in grupos if (f := coincidencia(it.nombre, inc, exc))), None
+    )
 
 
 @app.get("/api/opciones", dependencies=[Depends(exigir_usuario)])
@@ -1295,12 +1305,12 @@ def search(
         intereses, [(p.ca_include, p.ca_exclude) for p in rubros]
     )
 
-    def compra_agil_de_interes(it: ItemGuardado) -> bool:
+    def compra_agil_de_interes(it: ItemGuardado) -> str | None:
         # Sin región o monto informados se conserva: mejor mostrar que perder.
         if intereses.regiones and it.region and it.region not in intereses.regiones:
-            return False
+            return None
         if it.monto_clp is not None and it.monto_clp < intereses.monto_min:
-            return False
+            return None
         return en_compra_agil(it)
 
     now_dt = _ahora()
