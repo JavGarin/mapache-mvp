@@ -31,6 +31,21 @@ Fuente: https://www.chilecompra.gob.cl/api/ (revisado 2026-12-11).
   central con un ticket es el diseño. No pedir tickets a los usuarios (revisado 2026-12-12).
 - Uso comercial no regulado explícitamente; la API puede cambiar o terminar sin aviso.
 
+## Presupuesto de Supabase (plan gratuito)
+El límite que manda es Supabase, no la cuota de la API. Meta: 300–500 usuarios nuevos al
+mes sin salir del plan gratuito mientras dure el piloto.
+- Límites (supabase.com/pricing, revisado 2026-12-15): 500 MB de base, 5 GB de egress
+  al mes, 50.000 MAU, 2 proyectos activos; se pausa tras 1 semana sin actividad.
+- Egress primero: una lectura completa del catálogo pesa ~1,2 MB (5.512 filas abiertas,
+  2026-12-15). Releerlo cada 5 min todo el día serían ~11 GB al mes: no cabe. El catálogo
+  solo cambia con cada ingesta: releerlo solo cuando cambie la ingesta, no por reloj.
+- Ninguna acción del usuario (buscar, filtrar, "Actualizar") debe leer el catálogo
+  completo desde Supabase: se sirve de la caché. Lecturas por usuario, solo de sus filas.
+- Base: 16 MB el 2026-12-15, crece ~1 MB/día (`items`). Antes de 250 MB, purgar ítems
+  cerrados antiguos (migración aprobada por el usuario).
+- Todo cambio que agregue lecturas o escrituras a Supabase estima su costo mensual en
+  `progress.md`. Revisar el uso en el panel de Supabase cada semana del piloto.
+
 ## Cuándo detenerse y preguntar
 Campo de API distinto al esperado · URL de ficha no verificada · cambio de stack o
 dependencia nueva · algo que requiera credenciales reales · aplicar migraciones o
