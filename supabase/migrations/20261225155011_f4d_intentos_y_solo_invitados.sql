@@ -1,6 +1,6 @@
 -- F4d: código por correo en Vercel.
--- Aplicar con autorización ANTES de fusionar y renombrar el archivo a la versión que
--- registre Supabase (list_migrations). Después, activar el gancho en Supabase →
+-- Aplicada el 2026-12-25 con autorización (versión 20261225155011). Falta activar el
+-- gancho en Supabase →
 -- Authentication → Hooks → "Before User Created" → Postgres → hook_solo_invitados.
 
 -- 1. Códigos probados por correo (5 cada 15 min). En la base y no en memoria: Vercel
