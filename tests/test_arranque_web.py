@@ -88,6 +88,14 @@ def test_vercel_publica_la_misma_app(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _cargar_vercel()["app"] is web.app
 
 
+def test_vercel_admite_el_codigo_por_correo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los intentos viven en la base y el envío no depende de una tarea de fondo."""
+    _publicar(monkeypatch)
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "0x4AAAAAAAsitio")
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "0x4AAAAAAAsecreto")
+    assert _cargar_vercel()["app"] is web.app
+
+
 @pytest.mark.parametrize(
     ("variable", "valor"),
     [
@@ -95,7 +103,7 @@ def test_vercel_publica_la_misma_app(monkeypatch: pytest.MonkeyPatch) -> None:
         ("DATABASE_URL", ""),
         ("MAPACHE_URL", ""),  # sin ella sería una web local, sin protección
         ("MAPACHE_URL", "http://mapache.example"),
-        ("TURNSTILE_SITE_KEY", "sitio"),
+        ("TURNSTILE_SITE_KEY", "1x00000000000000000000AA"),  # clave de prueba
     ],
 )
 def test_vercel_incompleta_no_arranca(
@@ -103,7 +111,7 @@ def test_vercel_incompleta_no_arranca(
 ) -> None:
     _publicar(monkeypatch)
     monkeypatch.setenv(variable, valor)
-    if variable == "TURNSTILE_SITE_KEY":  # correo activo: aún no en Vercel
+    if variable == "TURNSTILE_SITE_KEY":
         monkeypatch.setenv("TURNSTILE_SECRET_KEY", "secreta")
     with pytest.raises(ConfigError) as exc:
         _cargar_vercel()

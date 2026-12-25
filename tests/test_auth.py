@@ -203,6 +203,29 @@ def test_turnstile_completo_y_secreto_oculto(entorno: pytest.MonkeyPatch) -> Non
     assert "secreta-t" not in repr(cfg)
 
 
+@pytest.mark.parametrize(
+    ("sitio", "secreto"),
+    [
+        ("1x00000000000000000000AA", "0x4AAAAAAAsecreto-real"),
+        ("0x4AAAAAAAsitio-real", "1x0000000000000000000000000000000AA"),
+        ("3x00000000000000000000FF", "2x0000000000000000000000000000000AA"),
+    ],
+)
+def test_publicada_rechaza_claves_de_prueba_de_turnstile(
+    entorno: pytest.MonkeyPatch, sitio: str, secreto: str
+) -> None:
+    """Las claves de prueba de Cloudflare dejan pasar a cualquier robot."""
+    entorno.setenv("SUPABASE_URL", "https://ref.supabase.co")
+    entorno.setenv("SUPABASE_PUBLISHABLE_KEY", "k")
+    entorno.setenv("TURNSTILE_SITE_KEY", sitio)
+    entorno.setenv("TURNSTILE_SECRET_KEY", secreto)
+    assert leer_auth_config() is not None  # en el propio equipo sirven
+    entorno.setenv("MAPACHE_URL", "https://mapache.example")
+    with pytest.raises(ConfigError, match="prueba") as exc:
+        leer_auth_config()
+    assert secreto not in str(exc.value)
+
+
 def test_correo_publicado_exige_turnstile() -> None:
     assert CFG.con_correo  # en el propio equipo no hace falta
     assert CON_TURNSTILE.con_correo
