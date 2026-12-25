@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mapache.client import Licitacion
+from mapache.login import SIN_INVITACION
 from mapache.store import (
     connect,
     filter_new,
@@ -280,12 +281,29 @@ def test_migracion_postgres_cubre_tablas_y_rls() -> None:
     """La migración de Supabase define las mismas tablas y bloquea la API pública."""
     migs = sorted((Path(__file__).parent.parent / "supabase/migrations").glob("*.sql"))
     sql = "\n".join(m.read_text(encoding="utf-8") for m in migs).lower()
-    tablas = "sent items sync_state invitados sesiones intereses opiniones eventos"
+    tablas = (
+        "sent items sync_state invitados sesiones intereses opiniones eventos "
+        "intentos_codigo"
+    )
     for table in tablas.split():
         assert f"create table if not exists public.{table}" in sql
         assert f"alter table public.{table} enable row level security" in sql
     for columna in ("organismo text", "region text", "monto_clp bigint"):
         assert f"add column if not exists {columna}" in sql
+
+
+def test_migracion_gancho_solo_crea_cuentas_invitadas() -> None:
+    """Supabase Auth no crea en auth.users a quien no tiene invitación."""
+    migs = (Path(__file__).parent.parent / "supabase/migrations").glob("*.sql")
+    sql = next(
+        m for m in migs if "hook_solo_invitados" in m.read_text(encoding="utf-8")
+    )
+    texto = " ".join(sql.read_text(encoding="utf-8").lower().split())
+    assert "security definer" in texto and "set search_path = ''" in texto
+    assert "from public.invitados" in texto
+    assert f"'{SIN_INVITACION}:" in texto
+    assert "to supabase_auth_admin" in texto
+    assert "from authenticated, anon, public" in texto
 
 
 def test_migracion_cron_dispara_el_workflow_con_token_de_vault() -> None:

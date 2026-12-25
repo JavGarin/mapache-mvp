@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import re
 import secrets
 from dataclasses import dataclass, field
 from typing import Any
@@ -22,6 +23,8 @@ TIMEOUT = 10
 URL_LOCAL = "http://127.0.0.1:8000"
 URL_TURNSTILE = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 NO_HUMANO = "No se pudo comprobar que no eres un robot. Intenta de nuevo."
+# Claves de prueba de Cloudflare (1x…, 2x…, 3x…): aceptan o rechazan siempre.
+CLAVE_DE_PRUEBA = re.compile(r"^[123]x0{20,}[A-F]{2}$")
 
 
 class AuthError(Exception):
@@ -93,6 +96,11 @@ def leer_auth_config() -> AuthConfig | None:
     if bool(sitio) != bool(secreto):
         raise ConfigError(
             "Turnstile a medias: define TURNSTILE_SITE_KEY y TURNSTILE_SECRET_KEY."
+        )
+    if not local and any(CLAVE_DE_PRUEBA.match(c) for c in (sitio, secreto)):
+        raise ConfigError(
+            "TURNSTILE_SITE_KEY o TURNSTILE_SECRET_KEY es una clave de prueba de "
+            "Cloudflare: publicada necesita las claves reales del sitio."
         )
     return AuthConfig(url, clave, base, sitio, secreto)
 

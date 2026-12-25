@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-import threading
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -18,7 +17,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -37,11 +36,13 @@ from mapache.auth import (
 )
 from mapache.config import ConfigError
 from mapache.cuentas import (
+    anotar_intento,
     borrar_sesion,
     crear_sesion,
     esta_invitado,
     leer_sesion,
     normalizar_correo,
+    olvidar_intentos,
     registrar_evento,
 )
 from mapache.store import Conn, connect
@@ -55,6 +56,10 @@ DIAS_SESION = 30
 CACHE_SEGUNDOS = 60  # lo que puede tardar en cortarse una invitación retirada
 MAX_INTENTOS = 5  # códigos que se pueden probar por correo en cada ventana
 VENTANA_INTENTOS = 900
+TIEMPO_MINIMO = 3.0  # s que tarda siempre pedir un código: más que un envío normal
+# Marca del mensaje con que el gancho de Supabase rechaza una cuenta sin invitación
+# (supabase/migrations, ``hook_solo_invitados``).
+SIN_INVITACION = "sin_invitacion"
 NO_INVITADO = "Ese correo no tiene invitación. Pídela a quien te habló de Mapache."
 
 ELIMINADA = "Tu cuenta y tus datos fueron eliminados."
@@ -67,9 +72,8 @@ AVISOS = {
 # token → (instante monotónico de lectura, persona)
 _CACHE_SESIONES: dict[str, tuple[float, Identidad]] = {}
 
-# correo → instantes de los códigos probados. En memoria: la web es un solo proceso.
-_INTENTOS: dict[str, list[float]] = {}
-_CANDADO = threading.Lock()
+_dormir = time.sleep  # reemplazables en tests
+_reloj = time.monotonic
 
 Correo = Annotated[
     str, Field(max_length=254, pattern=r"^\s*[^@\s]+@[^@\s]+\.[^@\s]{2,}\s*$")
@@ -211,13 +215,17 @@ def entrar_con_google(request: Request) -> Response:
 
 
 @router.get("/callback")
-def volver_de_google(request: Request, code: str = "") -> Response:
+def volver_de_google(
+    request: Request, code: str = "", error_description: str = ""
+) -> Response:
     """Vuelta de Google: solo vale en el navegador que inició el acceso."""
     cfg = _exigir_config()
     verificador = request.cookies.get(COOKIE_PKCE)
     resp = RedirectResponse("/", status_code=303)
     aviso = "fallo"
-    if code and verificador:
+    if not code and SIN_INVITACION in error_description:
+        aviso = "no_invitado"  # Supabase no creó la cuenta
+    elif code and verificador:
         try:
             quien = canjear_codigo(cfg, code, verificador)
             aviso = "" if _abrir_sesion(cfg, quien, resp) else "no_invitado"
@@ -237,11 +245,20 @@ def _enviar(cfg: AuthConfig, correo: str) -> None:
         logger.warning("No se envió el código: %s", exc)
 
 
+def _esperar_hasta(fin: float) -> None:
+    """Duerme lo que falte para el instante monotónico ``fin``."""
+    falta = fin - _reloj()
+    if falta > 0:
+        _dormir(falta)
+
+
 @router.post("/codigo")
-def pedir_codigo(datos: PedirCodigo, tareas: BackgroundTasks) -> dict[str, str]:
+def pedir_codigo(datos: PedirCodigo) -> dict[str, str]:
     """Envía un código si el correo está invitado; la respuesta no lo revela.
 
-    Se envía después de responder: ni la demora ni un error delatan la invitación.
+    Se envía antes de responder (Vercel congela la función al responder, y una tarea
+    de fondo no correría), y la respuesta tarda siempre ``TIEMPO_MINIMO``: ni la
+    demora ni un error delatan la invitación.
     """
     cfg = _exigir_config()
     if not cfg.con_correo:
@@ -251,32 +268,31 @@ def pedir_codigo(datos: PedirCodigo, tareas: BackgroundTasks) -> dict[str, str]:
         verificar_humano(cfg, datos.humano)
     except AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+    inicio = _reloj()
     correo = normalizar_correo(datos.correo)
     with abrir_base() as conn:
         invitado = esta_invitado(conn, correo)
     if invitado:
-        tareas.add_task(_enviar, cfg, correo)
+        _enviar(cfg, correo)
+    _esperar_hasta(inicio + TIEMPO_MINIMO)
     return {"mensaje": "Si tu correo tiene invitación, te llegará un código."}
 
 
 def _contar_intento(correo: str) -> None:
-    """Anota un intento; 429 si el correo agotó los suyos.
+    """Anota un intento en la base; 429 si el correo agotó los suyos.
 
-    Se cuenta antes de consultar, para que no sirva probar códigos en paralelo.
+    Se cuenta antes de consultar, para que no sirva probar códigos en paralelo. Vive
+    en la base porque Vercel puede atender con varios procesos.
     """
-    ahora = time.monotonic()
-    with _CANDADO:
-        for otro, instantes in list(_INTENTOS.items()):
-            if ahora - instantes[-1] >= VENTANA_INTENTOS:
-                del _INTENTOS[otro]
-        previos = _INTENTOS.get(correo, [])
-        vigentes = [t for t in previos if ahora - t < VENTANA_INTENTOS]
-        if len(vigentes) >= MAX_INTENTOS:
-            raise HTTPException(
-                status_code=429,
-                detail="Demasiados intentos. Espera 15 minutos o entra con Google.",
-            )
-        _INTENTOS[correo] = [*vigentes, ahora]
+    now = _ahora_iso()
+    desde = datetime.fromisoformat(now) - timedelta(seconds=VENTANA_INTENTOS)
+    with abrir_base() as conn:
+        libre = anotar_intento(conn, correo, now, desde.isoformat(), MAX_INTENTOS)
+    if not libre:
+        raise HTTPException(
+            status_code=429,
+            detail="Demasiados intentos. Espera 15 minutos o entra con Google.",
+        )
 
 
 @router.post("/verificar")
@@ -293,8 +309,8 @@ def entrar_con_codigo(datos: VerificarCodigo, resp: Response) -> dict[str, bool]
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except AuthError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
-    with _CANDADO:
-        _INTENTOS.pop(correo, None)
+    with abrir_base() as conn:
+        olvidar_intentos(conn, correo)
     if not _abrir_sesion(cfg, quien, resp):
         raise HTTPException(status_code=403, detail=NO_INVITADO)
     return {"ok": True}

@@ -31,11 +31,16 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   las dos, la web responde 500: nunca queda abierta por error.
 - Con login, `/` muestra la página de acceso y la API responde 401 si no hay sesión.
 - Entran solo los correos de `invitados` (`python -m scripts.invitar`). Pedir un código con
-  un correo no invitado da la misma respuesta, sin enviar nada. El envío ocurre después de
-  responder y un fallo solo queda en el registro: no delata a un invitado. La página permite
-  reenviar el código tras 60 s.
+  un correo no invitado da la misma respuesta, sin enviar nada. El envío ocurre antes de
+  responder (Vercel congela la función al responder) y la respuesta tarda siempre al menos
+  3 s; un fallo solo queda en el registro: ni la demora ni un error delatan a un invitado.
+  La página permite reenviar el código tras 60 s.
 - Cada correo puede probar 5 códigos cada 15 minutos, con o sin invitación; pedir otro
-  código no reinicia la cuenta. Se guarda en memoria: la web corre en un solo proceso.
+  código no reinicia la cuenta. Se cuenta en la base (`intentos_codigo`, solo el hash del
+  correo), porque Vercel puede usar varios procesos.
+- Gancho "Before User Created" de Supabase (`hook_solo_invitados`): quien no tiene
+  invitación no queda en `auth.users`, tampoco si entra con Google; la web muestra el
+  aviso de "sin invitación".
 - El código por correo necesita en Supabase un SMTP propio (incluido en el plan gratuito) y
   la plantilla `supabase/plantillas/codigo.html`. Sin eso, usar solo Google.
 - Retirar una invitación cierra sus sesiones (hasta 60 s por la caché). "Salir" cierra la
@@ -52,10 +57,11 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   en el puerto `PORT`. Sin login o sin `DATABASE_URL` no arranca. En otro caso, solo escucha
   en `127.0.0.1:8000`. No se registran las direcciones visitadas (traen códigos de acceso).
 - **Turnstile** (`TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY`; una sola es error): se
-  comprueba antes de mirar la invitación. Publicada sin Turnstile, solo se entra con Google.
+  comprueba antes de mirar la invitación. Publicada sin Turnstile, solo se entra con Google;
+  publicada con las claves de prueba de Cloudflare (`1x…`, `2x…`, `3x…`), no arranca.
 - **Vercel** carga `app.py` y no `main`: sin login, `MAPACHE_URL` con `https://` o
-  `DATABASE_URL`, no arranca. Tampoco con Turnstile: el límite de intentos del código vive en
-  memoria y Vercel puede usar varios procesos. Ahí `DATABASE_URL` usa el pooler en modo
+  `DATABASE_URL`, no arranca. Con Turnstile ofrece también el código por correo. Ahí
+  `DATABASE_URL` usa el pooler en modo
   transacción (puerto 6543). Corre en São Paulo (`gru1`), junto a Supabase.
 
 ## Parámetros de Configuración (`config.yaml`)

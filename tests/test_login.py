@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -49,8 +50,8 @@ def cliente(db: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(login, "_ahora_iso", lambda: AHORA)
     monkeypatch.setattr(web, "connect", lambda *_: open_db(db))
     monkeypatch.setattr(web, "_CACHE", None)
+    monkeypatch.setattr(login, "_dormir", lambda _segundos: None)
     login._CACHE_SESIONES.clear()
-    login._INTENTOS.clear()
     with patch.object(web, "load_config", MagicMock(side_effect=web.ConfigError("x"))):
         yield TestClient(
             web.app, base_url="http://127.0.0.1:8000", follow_redirects=False
@@ -173,14 +174,37 @@ def test_fallo_al_enviar_no_delata_a_un_invitado(
     assert "ana@pyme.cl" not in caplog.text
 
 
-def test_el_envio_ocurre_despues_de_responder(cliente: TestClient) -> None:
-    """Esperar a Supabase haría más lenta la respuesta de un invitado."""
-    tareas = MagicMock()
+def test_el_envio_ocurre_antes_de_responder(cliente: TestClient) -> None:
+    """Vercel congela la función al responder: una tarea de fondo no correría."""
     datos = login.PedirCodigo(correo="ana@pyme.cl")
     with patch.object(login, "enviar_codigo") as enviar:
-        login.pedir_codigo(datos, tareas)
-    enviar.assert_not_called()
-    tareas.add_task.assert_called_once()
+        login.pedir_codigo(datos)
+    enviar.assert_called_once()
+
+
+@pytest.mark.parametrize("correo", ["ana@pyme.cl", "otra@pyme.cl"])
+def test_la_demora_no_delata_la_invitacion(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch, correo: str
+) -> None:
+    """Con o sin envío, la respuesta tarda lo mismo: el tiempo mínimo."""
+    dormir = MagicMock()
+    monkeypatch.setattr(login, "_dormir", dormir)
+    monkeypatch.setattr(login, "_reloj", lambda: 1000.0)
+    with patch.object(login, "enviar_codigo"):
+        cliente.post("/auth/codigo", json={"correo": correo})
+    dormir.assert_called_once_with(login.TIEMPO_MINIMO)
+
+
+def test_un_envio_lento_no_espera_de_mas(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dormir = MagicMock()
+    monkeypatch.setattr(login, "_dormir", dormir)
+    instantes = iter([1000.0, 1000.0 + login.TIEMPO_MINIMO + 1])
+    monkeypatch.setattr(login, "_reloj", lambda: next(instantes))
+    with patch.object(login, "enviar_codigo"):
+        cliente.post("/auth/codigo", json={"correo": "ana@pyme.cl"})
+    dormir.assert_not_called()
 
 
 def test_pagina_permite_reenviar_el_codigo(cliente: TestClient) -> None:
@@ -228,13 +252,25 @@ def _probar_codigo(cliente: TestClient, correo: str = "ana@pyme.cl"):
     return cliente.post("/auth/verificar", json={"correo": correo, "codigo": "000000"})
 
 
+def _reloj(monkeypatch: pytest.MonkeyPatch) -> dict[str, datetime]:
+    """Reloj de la cuenta que el test puede adelantar."""
+    estado = {"t": datetime.fromisoformat(AHORA)}
+    monkeypatch.setattr(login, "_ahora_iso", lambda: estado["t"].isoformat())
+    return estado
+
+
+VENTANA = timedelta(seconds=login.VENTANA_INTENTOS)
+
+
 @pytest.mark.parametrize("correo", ["ana@pyme.cl", "otra@pyme.cl"])
-def test_adivinar_codigos_se_corta(cliente: TestClient, correo: str) -> None:
+def test_adivinar_codigos_se_corta(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch, correo: str
+) -> None:
     """Mismo límite con o sin invitación, y escribir distinto no lo evita."""
-    with (
-        patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")) as v,
-        patch("mapache.login.time.monotonic", return_value=1000.0) as reloj,
-    ):
+    reloj = _reloj(monkeypatch)
+    with patch.object(
+        login, "verificar_codigo", side_effect=CodigoInvalido("No.")
+    ) as v:
         for _ in range(login.MAX_INTENTOS):
             assert _probar_codigo(cliente, correo).status_code == 400
         resp = _probar_codigo(cliente, f" {correo.upper()}")
@@ -242,8 +278,23 @@ def test_adivinar_codigos_se_corta(cliente: TestClient, correo: str) -> None:
         assert "15 minutos" in resp.json()["detail"]
         assert v.call_count == login.MAX_INTENTOS
         assert _probar_codigo(cliente, "beto@pyme.cl").status_code == 400
-        reloj.return_value += login.VENTANA_INTENTOS
+        reloj["t"] += VENTANA
         assert _probar_codigo(cliente, correo).status_code == 400
+
+
+def test_los_intentos_viven_en_la_base(
+    cliente: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Vercel puede usar varios procesos: ninguno lleva la cuenta en memoria."""
+    with patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")):
+        for _ in range(login.MAX_INTENTOS):
+            _probar_codigo(cliente)
+        monkeypatch.setattr(web, "_CACHE", None)
+        otro = TestClient(web.app, base_url="http://127.0.0.1:8000")
+        assert _probar_codigo(otro).status_code == 429
+    filas = _filas(db, "SELECT * FROM intentos_codigo")
+    assert len(filas) == login.MAX_INTENTOS  # el rechazado no se guarda
+    assert "ana@pyme.cl" not in str(filas)  # solo el hash del correo
 
 
 def test_pedir_otro_codigo_no_reinicia_los_intentos(cliente: TestClient) -> None:
@@ -257,23 +308,33 @@ def test_pedir_otro_codigo_no_reinicia_los_intentos(cliente: TestClient) -> None
         assert _probar_codigo(cliente).status_code == 429
 
 
-def test_entrar_reinicia_los_intentos(cliente: TestClient) -> None:
+def test_entrar_reinicia_los_intentos(cliente: TestClient, db: Path) -> None:
     with patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")):
         for _ in range(login.MAX_INTENTOS - 1):
             _probar_codigo(cliente)
     assert _entrar(cliente).status_code == 200
-    assert login._INTENTOS == {}
+    assert _filas(db, "SELECT * FROM intentos_codigo") == []
 
 
-def test_intentos_viejos_no_ocupan_memoria(cliente: TestClient) -> None:
-    with (
-        patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")),
-        patch("mapache.login.time.monotonic", return_value=1000.0) as reloj,
-    ):
+def test_intentos_viejos_se_borran(
+    cliente: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reloj = _reloj(monkeypatch)
+    with patch.object(login, "verificar_codigo", side_effect=CodigoInvalido("No.")):
         _probar_codigo(cliente, "a@pyme.cl")
-        reloj.return_value += login.VENTANA_INTENTOS
+        reloj["t"] += VENTANA
         _probar_codigo(cliente, "b@pyme.cl")
-    assert list(login._INTENTOS) == ["b@pyme.cl"]
+    assert len(_filas(db, "SELECT * FROM intentos_codigo")) == 1
+
+
+def test_sin_base_no_se_prueban_codigos(
+    cliente: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si no se puede contar el intento, no se consulta a Supabase."""
+    monkeypatch.setattr(login, "connect", MagicMock(side_effect=OSError("caída")))
+    with patch.object(login, "verificar_codigo") as v:
+        assert _probar_codigo(cliente).status_code == 502
+    v.assert_not_called()
 
 
 def test_no_invitado_no_entra_aunque_el_codigo_sirva(cliente: TestClient) -> None:
@@ -442,6 +503,21 @@ def test_google_no_entra(cliente: TestClient, efecto: dict, aviso: str) -> None:
     assert resp.headers["location"] == f"/?aviso={aviso}"
     assert login.COOKIE not in cliente.cookies
     assert login.AVISOS[aviso] in cliente.get(f"/?aviso={aviso}").text
+
+
+def test_google_rechazado_por_supabase_sin_invitacion(cliente: TestClient) -> None:
+    """El gancho de Supabase no crea la cuenta y vuelve con su mensaje."""
+    _ir_a_google(cliente)
+    with patch.object(login, "canjear_codigo") as canjear:
+        resp = cliente.get(
+            "/auth/callback",
+            params={
+                "error": "access_denied",
+                "error_description": f"{login.SIN_INVITACION}: sin invitación",
+            },
+        )
+    canjear.assert_not_called()
+    assert resp.headers["location"] == "/?aviso=no_invitado"
 
 
 def test_aviso_desconocido_no_se_refleja(cliente: TestClient) -> None:

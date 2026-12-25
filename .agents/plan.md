@@ -25,6 +25,10 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   propio (hoy Gmail, para probar), y por Vercel contar intentos en la base y enviar sin
   tarea de fondo.
   Revisar: quien entra con Google sin invitación es rechazado, pero queda en `auth.users`.
+  Código listo en la rama `f4d-codigo-por-correo`: intentos en `intentos_codigo`, envío
+  antes de responder, gancho `hook_solo_invitados` y rechazo de claves de prueba. Migración
+  `20261225155011` aplicada. Falta: activar el gancho, SMTP propio en Supabase, y en Vercel las
+  claves reales de Turnstile (decisiones y credenciales del usuario).
 - [ ] **Presupuesto de Supabase** (`guardrails.md`): medir egress y arranques en frío de
   Vercel en el piloto; purgar ítems cerrados antes de 250 MB.
 - [ ] **F5 Avisos por usuario**: correo, con la tabla `notifications`.

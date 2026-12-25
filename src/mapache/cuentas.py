@@ -98,6 +98,51 @@ def borrar_sesion(conn: Conn, token: str) -> None:
     conn.commit()
 
 
+def anotar_intento(conn: Conn, correo: str, now: str, desde: str, maximo: int) -> bool:
+    """Anota un código probado; ``False``, sin anotarlo, si el correo agotó los suyos.
+
+    Se guarda y confirma antes de contar: dos procesos que prueban a la vez se ven
+    entre sí, y como mucho ``maximo`` intentos pasan. Del correo, solo su hash.
+    Borra de paso los intentos anteriores a ``desde``.
+    """
+    clave = _hash(normalizar_correo(correo))
+    conn.execute(
+        _sql(conn, "DELETE FROM intentos_codigo WHERE probado_at <= ?"), (desde,)
+    )
+    # fetchall: en SQLite, un RETURNING a medio leer retiene el candado de escritura.
+    ((propio,),) = conn.execute(
+        _sql(
+            conn,
+            "INSERT INTO intentos_codigo (correo_hash, probado_at) VALUES (?, ?) "
+            "RETURNING id",
+        ),
+        (clave, now),
+    ).fetchall()
+    conn.commit()
+    (cuantos,) = conn.execute(
+        _sql(
+            conn,
+            "SELECT COUNT(*) FROM intentos_codigo "
+            "WHERE correo_hash = ? AND probado_at > ?",
+        ),
+        (clave, desde),
+    ).fetchone()
+    if cuantos <= maximo:
+        return True
+    conn.execute(_sql(conn, "DELETE FROM intentos_codigo WHERE id = ?"), (propio,))
+    conn.commit()
+    return False
+
+
+def olvidar_intentos(conn: Conn, correo: str) -> None:
+    """Reinicia la cuenta de códigos probados de un correo."""
+    conn.execute(
+        _sql(conn, "DELETE FROM intentos_codigo WHERE correo_hash = ?"),
+        (_hash(normalizar_correo(correo)),),
+    )
+    conn.commit()
+
+
 def guardar_intereses(
     conn: Conn, usuario_id: str, empresa: str, filtros: dict[str, Any], now: str
 ) -> None:
