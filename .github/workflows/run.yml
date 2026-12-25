@@ -1,8 +1,9 @@
 name: Mapache Run
 
+# Horario único: pg_cron de Supabase lo dispara a las 11:17 y 23:17 UTC por
+# workflow_dispatch (migración 20261215194254). El cron de GitHub se quitó porque
+# llegaba de 3 a 11 h tarde y duplicaba corridas.
 on:
-  schedule:
-    - cron: "17 11,23 * * *"
   workflow_dispatch:
     inputs:
       seed:

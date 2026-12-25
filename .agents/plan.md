@@ -17,10 +17,10 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 
 ## Pendiente
 - [ ] **D2**: probar con un lector de pantalla real.
-- [ ] **F4c Corridas puntuales**: pg_cron de Supabase dispara `run.yml` por
+- [x] **F4c Corridas puntuales**: pg_cron de Supabase dispara `run.yml` por
   `workflow_dispatch` a las 11:17 y 23:17 UTC (el cron de GitHub se atrasa hasta 11 h).
-  Migración `20261215194254` aplicada; token en Vault, vence el 2027-12-15. Falta: ver
-  dos corridas puntuales y quitar `schedule` de `run.yml`.
+  Migración `20261215194254` aplicada; token en Vault, vence el 2027-12-15. Verificado del
+  15 al 25 dic: 20 de 20 disparos a la hora y exitosos; `schedule` quitado de `run.yml`.
 - [ ] **F4d Código por correo al publicar**: claves reales de Turnstile, SMTP con dominio
   propio (hoy Gmail, para probar), y por Vercel contar intentos en la base y enviar sin
   tarea de fondo.

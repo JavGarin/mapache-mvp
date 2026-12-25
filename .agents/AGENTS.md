@@ -2,7 +2,7 @@
 
 **mapache**: monitor de compras públicas (Mercado Público / ChileCompra).
 1. Job en GitHub Actions (`run.yml`) que ingesta y avisa por Telegram. Lo dispara pg_cron
-   de Supabase a las 11:17 y 23:17 UTC; el `schedule` de GitHub es respaldo (se atrasa).
+   de Supabase a las 11:17 y 23:17 UTC; `run.yml` ya no tiene `schedule` propio.
 2. Web (FastAPI) para consultar Licitaciones y Compra Ágil v2: local y en Vercel.
 
 ## Qué leer y cuándo
