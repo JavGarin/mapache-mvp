@@ -15,23 +15,28 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - F4a: Turnstile y arranque seguro. F4b: publicada en https://mapacheapp-three.vercel.app
   (Vercel gratuito, solo uso no comercial: pasar a pago antes de cobrar).
 
+## Beta: decisiones del usuario (2026-12-26; mandan sobre `piloto.md`)
+- Objetivo: lanzar la beta gratis y simple, sin sobreingeniería. La app ya funciona.
+- Entrada solo con Google e invitación. Sin Cloudflare Turnstile, dominio propio ni SMTP
+  por ahora: sin las claves de Turnstile, la web publicada ya ofrece solo Google.
+- Planes pagados y escala, recién con los primeros ingresos (Vercel, antes de cobrar).
+- El bot de Telegram será una función extra de Mapache, sobre la misma ingesta.
+
 ## Pendiente
 - [ ] **D2**: probar con un lector de pantalla real.
 - [x] **F4c Corridas puntuales**: pg_cron de Supabase dispara `run.yml` por
   `workflow_dispatch` a las 11:17 y 23:17 UTC (el cron de GitHub se atrasa hasta 11 h).
   Migración `20261215194254` aplicada; token en Vault, vence el 2027-12-15. Verificado del
   15 al 25 dic: 20 de 20 disparos a la hora y exitosos; `schedule` quitado de `run.yml`.
-- [ ] **F4d Código por correo al publicar**: claves reales de Turnstile, SMTP con dominio
-  propio (hoy Gmail, para probar), y por Vercel contar intentos en la base y enviar sin
-  tarea de fondo.
-  Revisar: quien entra con Google sin invitación es rechazado, pero queda en `auth.users`.
-  Código listo en la rama `f4d-codigo-por-correo`: intentos en `intentos_codigo`, envío
-  antes de responder, gancho `hook_solo_invitados` y rechazo de claves de prueba. Migración
-  `20261225155011` aplicada. Falta: activar el gancho, SMTP propio en Supabase, y en Vercel las
-  claves reales de Turnstile (decisiones y credenciales del usuario).
+- [ ] **F4d Código por correo** (pospuesto, no bloquea la beta): código en `main` (#21) y
+  migración `20261225155011` aplicada. Si se retoma: claves reales de Turnstile en Vercel
+  y SMTP propio en Supabase. Opcional ya: activar el gancho `hook_solo_invitados`, para
+  que quien entra con Google sin invitación no quede en `auth.users`.
 - [ ] **Presupuesto de Supabase** (`guardrails.md`): medir egress y arranques en frío de
   Vercel en el piloto; purgar ítems cerrados antes de 250 MB.
-- [ ] **F5 Avisos por usuario**: correo, con la tabla `notifications`.
+- [ ] **F5 Avisos por usuario**: propuesta sin aprobar: por Telegram en vez de correo
+  (conectar la cuenta desde la web, usar los intereses de cada uno y anotar lo enviado por
+  usuario). Presentar un plan corto y esperar aprobación antes de programar.
 - [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas.
 Por fases: no empezar una fase F sin aprobar la anterior.
 
