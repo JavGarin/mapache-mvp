@@ -12,6 +12,14 @@
 - Solo si tocas Compra Ágil: `compra_agil.md` (estructura real de la API v2).
 - `progress.md`: solo las últimas entradas; agrega la tuya al cerrar.
 
+## Antes de proponer o programar
+1. Al retomar: `git pull`, leer `plan.md` y `progress.md`, y decir en pocas líneas dónde
+   vamos. Si hay acceso a la nota de estado del usuario (Obsidian), compararla; manda el repo.
+2. Todo cambio dice a qué objetivo de `plan.md` sirve. Si no sirve a ninguno, no entra.
+   Lo más simple que lo cumpla; nada de alcance extra sin que el usuario lo pida.
+3. Si algo falta o se contradice (plan, repo, lo dicho por el usuario): preguntar, no adivinar.
+4. Las decisiones del usuario se anotan en `plan.md` el mismo día.
+
 ## Visión de producto (guía decisiones, no es tarea actual)
 Herramienta para independientes y empresas: cada usuario define su giro/rubro y recibe
 licitaciones nuevas con **enlace directo** a la ficha. Rápido, simple, cero fricción.
