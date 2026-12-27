@@ -21,6 +21,9 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   por ahora: sin las claves de Turnstile, la web publicada ya ofrece solo Google.
 - Planes pagados y escala, recién con los primeros ingresos (Vercel, antes de cobrar).
 - El bot de Telegram será una función extra de Mapache, sobre la misma ingesta.
+- (2026-12-27) El nombre sigue siendo Mapache en la beta. "Mapachi" se descartó: ya lo usan
+  otros. El definitivo se elige antes de cobrar, buscando la marca en INAPI.
+- (2026-12-27) F5 va después del lanzamiento. Primeras 2 invitaciones: 2026-12-28.
 
 ## Pendiente
 - [ ] **D2**: probar con un lector de pantalla real.
@@ -34,10 +37,17 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   que quien entra con Google sin invitación no quede en `auth.users`.
 - [ ] **Presupuesto de Supabase** (`guardrails.md`): medir egress y arranques en frío de
   Vercel en el piloto; purgar ítems cerrados antes de 250 MB.
-- [ ] **F5 Avisos por usuario**: propuesta sin aprobar: por Telegram en vez de correo
-  (conectar la cuenta desde la web, usar los intereses de cada uno y anotar lo enviado por
-  usuario). Presentar un plan corto y esperar aprobación antes de programar.
-- [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas.
+- [ ] **Compra Ágil en segundo llamado** (sin aprobar: suma llamadas a la API): la ingesta
+  solo lee lo recién publicado, así que no ve el cierre extendido y da por cerradas
+  compras abiertas. El 2026-12-27 el buscador oficial mostraba 1.847 y la base 1.526.
+- [ ] **Detalles vistos en la prueba del 2026-12-27**: `compra_agil.search_url` tiene fechas
+  fijas (30-09 al 30-10) y muestra 3 resultados; el filtro de texto distingue tildes.
+- [ ] **F5 Avisos por usuario** (después del lanzamiento): plan presentado el 2026-12-27, sin
+  aprobar. Telegram, un mensaje por persona y corrida, marca "avisado hasta" por usuario.
+  Esperar aprobación antes de programar.
+- [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas. La app de Google
+  está en prueba: cada invitado se agrega también como usuario de prueba en Google Cloud.
+  Antes de llegar a 10, pasarla a producción.
 Por fases: no empezar una fase F sin aprobar la anterior.
 
 ## Backlog
