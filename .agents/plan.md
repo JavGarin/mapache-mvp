@@ -40,8 +40,8 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [ ] **Compra Ágil en segundo llamado** (sin aprobar: suma llamadas a la API): la ingesta
   solo lee lo recién publicado, así que no ve el cierre extendido y da por cerradas
   compras abiertas. El 2026-12-27 el buscador oficial mostraba 1.847 y la base 1.526.
-- [ ] **Detalles vistos en la prueba del 2026-12-27**: `compra_agil.search_url` tiene fechas
-  fijas (30-09 al 30-10) y muestra 3 resultados; el filtro de texto distingue tildes.
+- [x] **Detalles vistos en la prueba del 2026-12-27** (#24): el enlace al buscador oficial
+  tenía fechas fijas y el filtro de texto distinguía tildes.
 - [ ] **F5 Avisos por usuario** (después del lanzamiento): plan presentado el 2026-12-27, sin
   aprobar. Telegram, un mensaje por persona y corrida, marca "avisado hasta" por usuario.
   Esperar aprobación antes de programar.
