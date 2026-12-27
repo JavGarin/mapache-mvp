@@ -17,7 +17,8 @@ bash .agents/harness/verify.sh     # lint, formato y tests
 ```
 
 La web lee la base de datos y no llama a la API: los datos tienen hasta 12 horas.
-Cada persona elige sus rubros y palabras en "Mis intereses"; se guardan en su navegador.
+Cada persona elige sus rubros y palabras en "Mis intereses"; con login se guardan en su
+cuenta y, en uso local, en su navegador.
 Los rubros sugeridos y las palabras del aviso de Telegram se editan en `config.yaml`.
 
 ## Configuración de Secretos
