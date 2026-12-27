@@ -21,7 +21,7 @@ con el enlace a la ejecución. Un fallo solo de Compra Ágil (API) queda como ad
 `POST /api/search` lee la tabla `items` (Supabase con `DATABASE_URL`; si no, `state.db`).
 Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 1. **Licitaciones**: abiertas y presentes en el último listado sincronizado; filtro `include`/`exclude`; enlace a `DetailsAcquisition.aspx`.
-2. **Compra Ágil**: abiertas; filtro `compra_agil.include`/`exclude`; línea "organismo · región · $monto" si está guardada (el filtro de texto también la usa); título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
+2. **Compra Ágil**: abiertas; filtro `compra_agil.include`/`exclude`; línea "organismo · región · $monto" si está guardada (el filtro de texto también la usa, y no distingue tildes); título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
 3. **Mis intereses**: `POST /api/search` recibe `rubros`, `incluir`, `excluir`, `regiones` y `monto_min`. Aparece lo que coincide con algún rubro o palabra propia y no contiene una palabra excluida. Cada rubro aplica solo sus propias exclusiones. Región y monto filtran solo Compra Ágil, y lo que no trae esos datos se muestra igual. Sin cuerpo, usa el rubro principal; un rubro que ya no existe se ignora. `GET /api/opciones` entrega los rubros y las regiones presentes. Los intereses se guardan en el navegador (`localStorage`) y cada cambio actualiza los resultados. "Limpiar todo" borra intereses y filtro de texto.
 4. "Actualizado" = última sincronización del bot (hasta 12 h). Caché en memoria de 300 s.
 5. Pie de página "Fuente: Dirección ChileCompra".
@@ -70,7 +70,8 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 - `nombre_perfil`: nombre del perfil principal, formado por las listas raíz y `compra_agil`. Es el único que avisa por Telegram.
 - `perfiles`: rubros sugeridos en "Mis intereses", además del principal (`nombre`, `include`, `exclude` y `compra_agil.include`/`exclude` opcionales; si faltan, usan las mismas listas). Nombre vacío o repetido, o `include` vacío: `ConfigError`.
 - `compra_agil`:
-  - `search_url`: URL al buscador oficial de Compra Ágil.
+  - `search_url`: URL al buscador oficial de Compra Ágil, sin fechas: por defecto muestra
+    las publicadas del último mes.
   - `max_pages`: tope de `fetch_publicadas` (sin uso desde que la web lee la base).
   - `include` / `exclude`: listas de matching para cotizaciones Compra Ágil.
 

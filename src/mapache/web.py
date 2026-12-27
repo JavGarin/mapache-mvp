@@ -1017,9 +1017,14 @@ _HTML_SCRIPT = """\
       buscar();
     }
 
+    // "adquisicion" encuentra "ADQUISICI\u00d3N", igual que los intereses.
+    function sinTildes(s) {
+      return (s || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '');
+    }
+
     function filterList() {
       var inputEl = document.getElementById('filterInput');
-      var q = (inputEl ? inputEl.value : '').trim().toLowerCase();
+      var q = sinTildes(inputEl ? inputEl.value : '').trim();
       if (activeTab === 'lic') { renderLic(q); } else { renderCA(q); }
     }
 
@@ -1082,8 +1087,8 @@ _HTML_SCRIPT = """\
 
     function renderLic(q) {
       var visibles = rawLic.filter(function(it) {
-        return !q || (it.nombre||'').toLowerCase().includes(q) ||
-               (it.code||'').toLowerCase().includes(q);
+        return !q || sinTildes(it.nombre).includes(q) ||
+               sinTildes(it.code).includes(q);
       });
       pintarLista('resultsLic', rawLic, visibles, q,
         'No se encontraron licitaciones coincidentes.', function(it) {
@@ -1093,9 +1098,9 @@ _HTML_SCRIPT = """\
 
     function renderCA(q) {
       var visibles = rawCA.filter(function(it) {
-        return !q || (it.nombre||'').toLowerCase().includes(q) ||
-               (it.datos||'').toLowerCase().includes(q) ||
-               (it.code||'').toLowerCase().includes(q);
+        return !q || sinTildes(it.nombre).includes(q) ||
+               sinTildes(it.datos).includes(q) ||
+               sinTildes(it.code).includes(q);
       });
       pintarLista('resultsCA', rawCA, visibles, q,
         'No se encontraron cotizaciones coincidentes.', function(it) {

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 import mapache.web as web_module
 from mapache.client import Licitacion
 from mapache.compra_agil import CompraAgil
-from mapache.config import CompraAgilConfig, ConfigError, Perfil
+from mapache.config import CompraAgilConfig, ConfigError, Perfil, load_config
 from mapache.store import (
     listar_abiertos,
     open_db,
@@ -211,6 +211,21 @@ def test_index_html_renders() -> None:
     assert "filterInput" in resp.text
     assert "Copiar enlace" in resp.text
     assert "pixelated" in resp.text
+
+
+def test_filtro_de_texto_ignora_tildes() -> None:
+    """Lo escrito y cada dato comparado pasan por ``sinTildes``."""
+    html = TestClient(app).get("/").text
+    assert "normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')" in html
+    assert "var q = sinTildes(" in html
+    assert html.count("sinTildes(it.") == 5
+    assert ".toLowerCase().includes(q)" not in html
+
+
+def test_enlace_al_buscador_sin_fechas_fijas() -> None:
+    """Con fechas fijas el buscador oficial termina mostrando casi nada."""
+    url = load_config(require_secrets=False).compra_agil.search_url
+    assert url == "https://buscador.mercadopublico.cl/compra-agil"
 
 
 def test_index_logo_handling(tmp_path: Path) -> None:
