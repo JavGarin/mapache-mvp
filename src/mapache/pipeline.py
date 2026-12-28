@@ -43,6 +43,7 @@ from mapache.matcher import matches
 from mapache.notifier import Notifier, build_messages_with_lics
 from mapache.store import (
     Conn,
+    completar_regiones,
     filter_new,
     get_watermark,
     mark_sent,
@@ -81,6 +82,15 @@ def _sort_by_cierre(licitaciones: list[Licitacion]) -> list[Licitacion]:
         licitaciones,
         key=lambda lic: lic.fecha_cierre if lic.fecha_cierre else "9999-99-99",
     )
+
+
+def _completar_regiones(conn: Conn) -> None:
+    """Completa regiones; si falla, solo lo registra: los avisos no dependen de esto."""
+    try:
+        logger.info("Regiones completadas: %d", completar_regiones(conn))
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()  # Postgres rechaza todo lo demás tras un error
+        logger.warning("Regiones sin completar: %s", type(exc).__name__)
 
 
 def run_pipeline(
@@ -122,6 +132,7 @@ def run_pipeline(
     # 1b. Ingesta central: guardar el catálogo completo (no en dry-run)
     if not dry_run:
         upsert_licitaciones(conn, licitaciones, now=now_fn())
+        _completar_regiones(conn)
 
     # 2. Filtrar por keywords
     matching_lics = [

@@ -10,6 +10,7 @@ import pytest
 from mapache.client import Licitacion
 from mapache.login import SIN_INVITACION
 from mapache.store import (
+    completar_regiones,
     connect,
     filter_new,
     get_watermark,
@@ -420,3 +421,71 @@ def test_open_db_agrega_columnas_a_una_base_anterior(tmp_path: Path) -> None:
     (previa,) = listar_abiertos(conn, "compra_agil", now=SENT_AT).items
     assert (previa.code, previa.datos) == ("CA-0", "")
     conn.close()
+
+
+AHORA_UTC = "2026-10-29T12:00:00+00:00"
+CIERRE_CA = "2026-11-05T18:00:00+00:00"
+
+
+def _regiones(db: sqlite3.Connection) -> dict[str, str | None]:
+    cat = listar_abiertos(db, "licitacion", now=AHORA_UTC)
+    return {it.code: it.region for it in cat.items}
+
+
+def _guardar_compras(db: sqlite3.Connection, *pares: tuple[str, str]) -> None:
+    from mapache.compra_agil import CompraAgil
+
+    compras = [
+        CompraAgil(codigo, "X", "publicada", CIERRE_CA, region=region)
+        for codigo, region in pares
+    ]
+    upsert_compras_agiles(db, compras, now="2026-10-29T10:00:00+00:00")
+
+
+def test_completar_regiones_usa_la_unidad_compradora(db: sqlite3.Connection) -> None:
+    """Solo si la unidad compra siempre en la misma región; si no, queda vacía."""
+    _guardar_compras(
+        db,
+        ("100-1-COT26", "Región del Maule"),
+        ("100-2-COT26", "Región del Maule"),
+        ("200-1-COT26", "Región del Maule"),
+        ("200-2-COT26", "Región de Atacama"),
+        ("300-1-COT26", ""),
+    )
+    codigos = ("100-9-LE26", "1001-9-LE26", "200-9-LE26", "300-9-LE26")
+    lics = [_lic(c, "Obra", "2026-11-05T18:00:00") for c in codigos]
+    upsert_licitaciones(db, lics, now="2026-10-29T11:00:00+00:00")
+
+    assert completar_regiones(db) == 1
+    assert _regiones(db) == {
+        "100-9-LE26": "Región del Maule",
+        "1001-9-LE26": None,
+        "200-9-LE26": None,
+        "300-9-LE26": None,
+    }
+
+
+def test_ingesta_siguiente_conserva_la_region(db: sqlite3.Connection) -> None:
+    _guardar_compras(db, ("100-1-COT26", "Región del Maule"))
+    lic = _lic("100-9-LE26", "Obra", "2026-11-05T18:00:00")
+    upsert_licitaciones(db, [lic], now="2026-10-29T11:00:00+00:00")
+    completar_regiones(db)
+
+    upsert_licitaciones(db, [lic], now="2026-10-29T11:30:00+00:00")
+    assert _regiones(db) == {"100-9-LE26": "Región del Maule"}
+    assert completar_regiones(db) == 0  # nada que reescribir
+
+
+def test_listar_abiertos_arma_el_enlace_sin_leerlo(db: sqlite3.Connection) -> None:
+    """Leer ``url`` gastaba un tercio del egress; sale del código."""
+    from mapache.compra_agil import ficha_url
+
+    lic = _lic("100-9-LE26", "Obra", "2026-11-05T18:00:00")
+    upsert_licitaciones(db, [lic], now="2026-10-29T11:00:00+00:00")
+    _guardar_compras(db, ("100-1-COT26", ""))
+    db.execute("UPDATE items SET url = NULL")
+
+    (una,) = listar_abiertos(db, "licitacion", now=AHORA_UTC).items
+    (otra,) = listar_abiertos(db, "compra_agil", now=AHORA_UTC).items
+    assert una.url == lic.url
+    assert otra.url == ficha_url("100-1-COT26")

@@ -36,7 +36,10 @@ Lista = Annotated[list[Texto], Field(max_length=50)]
 
 
 class Intereses(BaseModel):
-    """Lo que el usuario quiere ver. Región y monto: solo Compra Ágil."""
+    """Lo que el usuario quiere ver. El monto vale solo para Compra Ágil.
+
+    ``regiones`` se guarda, pero filtra el navegador: cambiarla no consulta nada.
+    """
 
     rubros: Lista = []
     incluir: Lista = []

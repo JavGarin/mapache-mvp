@@ -218,7 +218,7 @@ def test_filtro_de_texto_ignora_tildes() -> None:
     html = TestClient(app).get("/").text
     assert "normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')" in html
     assert "var q = sinTildes(" in html
-    assert html.count("sinTildes(it.") == 5
+    assert html.count("sinTildes(it.") == 6
     assert ".toLowerCase().includes(q)" not in html
 
 
@@ -477,21 +477,53 @@ def test_search_rubro_retirado_se_ignora(connect_mock: MagicMock) -> None:
     assert _codigos(_con_intereses(rubros=["Nada", "Oficina"]))[0] == ["L-OTRO"]
 
 
-def test_search_region_y_monto_solo_filtran_compra_agil(
+def test_search_monto_filtra_compra_agil_y_la_region_no(
     connect_mock: MagicMock,
 ) -> None:
-    """Sin región o monto informados, la Compra Ágil se conserva: no se pierde."""
+    """La región se filtra en el navegador: elegirla no vuelve a consultar."""
     base = {"rubros": ["Informática", "Oficina"]}
     todo = _codigos(_con_intereses(**base))
     assert todo[1] == ["1234-CA", "5678-CA"]  # 5678-CA no trae región ni monto
-
-    maule = _codigos(_con_intereses(**base, regiones=["Región del Maule"]))
-    assert maule == todo
-    otra = _codigos(_con_intereses(**base, regiones=["Región de Atacama"]))
-    assert otra == (todo[0], ["5678-CA"])
+    assert _codigos(_con_intereses(**base, regiones=["Región de Atacama"])) == todo
 
     assert _codigos(_con_intereses(**base, monto_min=1500000)) == todo
     assert _codigos(_con_intereses(**base, monto_min=1500001))[1] == ["5678-CA"]
+
+
+def _poner_region(db_path: Path, codigo: str, region: str) -> None:
+    conn = open_db(db_path)
+    conn.execute("UPDATE items SET region = ? WHERE code = ?", (region, codigo))
+    conn.commit()
+    conn.close()
+
+
+def test_search_entrega_la_region_en_ambas_fuentes(
+    connect_mock: MagicMock, db_path: Path
+) -> None:
+    _poner_region(db_path, "L-HOY", "Región de Atacama")
+    data = _con_intereses(rubros=["Informática", "Oficina"])
+    lics = {it["code"]: it for it in data["licitaciones"]["items"]}
+    compras = {it["code"]: it for it in data["compra_agil"]["items"]}
+    assert lics["L-HOY"]["region"] == "Región de Atacama"
+    assert lics["L-HOY"]["datos"] == "Región de Atacama"
+    assert lics["L-FUTURA"]["region"] is None
+    assert compras["1234-CA"]["region"] == "Región del Maule"
+
+
+def test_opciones_reune_regiones_de_ambas_fuentes(
+    connect_mock: MagicMock, db_path: Path
+) -> None:
+    _poner_region(db_path, "L-HOY", "Región de Atacama")
+    datos = TestClient(app).get("/api/opciones").json()
+    assert datos["regiones"] == ["Región de Atacama", "Región del Maule"]
+
+
+def test_control_de_region_va_en_los_resultados() -> None:
+    """Un solo control, junto a los resultados y no en "Mis intereses"."""
+    html = TestClient(app).get("/").text
+    assert html.count('id="regiones"') == 1
+    assert html.index('id="resultados"') < html.index('id="regiones"')
+    assert "Es la región de quien compra" in html
 
 
 @pytest.mark.parametrize(

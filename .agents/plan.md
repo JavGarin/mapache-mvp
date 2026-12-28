@@ -44,6 +44,9 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   tenía fechas fijas y el filtro de texto distinguía tildes.
 - [x] **Rubros de los 2 primeros invitados** (pedido del usuario, 2026-12-27; sirve a F6):
   "Construcción y obras" y "Alimentación y eventos" ajustados con títulos reales.
+- [x] **Filtro por región en todo rubro** (aprobado por el usuario, 2026-12-27; sirve a F6): sin
+  llamadas nuevas a la API. ~69 % de las licitaciones abiertas queda con región; completar
+  el resto con el detalle v1, solo si los invitados lo echan de menos.
 - [ ] **F5 Avisos por usuario** (después del lanzamiento): plan presentado el 2026-12-27, sin
   aprobar. Telegram, un mensaje por persona y corrida, marca "avisado hasta" por usuario.
   Esperar aprobación antes de programar.

@@ -335,6 +335,9 @@ _HTML_STYLE = """
       background: none; border: none; border-bottom: 3px solid var(--border);
       font-weight: 600; color: var(--text-muted);
     }
+    #region { margin-bottom: 12px; }
+    #sinRegionFila { margin: 0 0 12px; }
+    #sinRegionFila[hidden] { display: none; }
     .filtro { display: grid; gap: 6px; margin-bottom: 12px; }
     .error-box {
       display: none; background: var(--error-bg); color: var(--error-text);
@@ -476,13 +479,9 @@ _HTML_BODY = """\
         </div>
 
         <details id="soloCA" class="sub">
-          <summary>Región y monto (solo Compra Ágil)</summary>
-          <p class="muted">Las licitaciones no informan estos datos en el listado.
-            Las Compras Ágiles que no los traen se muestran igual.</p>
-          <fieldset>
-            <legend>Regiones (ninguna marcada = todas)</legend>
-            <div id="regiones" class="opciones"></div>
-          </fieldset>
+          <summary>Monto mínimo (solo Compra Ágil)</summary>
+          <p class="muted">Las licitaciones no informan el monto en el listado.
+            Las Compras Ágiles que no lo traen se muestran igual.</p>
           <label class="etiqueta" for="montoInput">Monto mínimo en pesos</label>
           <input type="number" id="montoInput" class="campo" min="0" step="1"
                  inputmode="numeric" placeholder="0">
@@ -508,6 +507,19 @@ _HTML_BODY = """\
 
     <section id="resultados" hidden>
       <h2 class="sr-only">Resultados</h2>
+      <details id="region" class="sub">
+        <summary>Región: <span id="regionResumen">Todas</span></summary>
+        <fieldset>
+          <legend>Marca una o varias (ninguna = todas)</legend>
+          <div id="regiones" class="opciones"></div>
+        </fieldset>
+        <p class="muted">Es la región de quien compra; la obra o el servicio puede
+          estar en otra.</p>
+      </details>
+      <div id="sinRegionFila" class="opciones" hidden>
+        <label><input type="checkbox" id="sinRegion" onchange="pintarRegion()">
+          <span id="sinRegionTexto"></span></label>
+      </div>
       <div class="tabs" role="group" aria-label="Fuente">
         <button type="button" class="tab-btn" id="tabLic" aria-pressed="true"
                 onclick="switchTab('lic')">Licitaciones
@@ -518,7 +530,8 @@ _HTML_BODY = """\
       </div>
 
       <div class="filtro">
-        <label for="filterInput" id="filterLabel">Filtrar por título o código</label>
+        <label for="filterInput" id="filterLabel">Filtrar por título,
+          código o región</label>
         <input type="text" id="filterInput" class="campo" autocomplete="off"
                oninput="filterList()">
         <p id="filtrados" class="muted" role="status"></p>
@@ -579,6 +592,7 @@ _HTML_SCRIPT = """\
     var colaGuardar = Promise.resolve();
     var rawLic = [];
     var rawCA = [];
+    var totales = {lic: 0, ca: 0};
     var activeTab = 'lic';
     var caSearchUrl = '';
     var turno = 0;
@@ -666,10 +680,20 @@ _HTML_SCRIPT = """\
       return colaGuardar;
     }
 
-    function cambio() {
+    function guardarCambio() {
       if (CUENTA) guardarPronto();
       else try { localStorage.setItem(CLAVE, JSON.stringify(intereses)); } catch(e) {}
       renderResumen();
+    }
+
+    // La regi\u00f3n filtra lo ya recibido: no vuelve a buscar.
+    function cambioRegion() {
+      guardarCambio();
+      pintarRegion();
+    }
+
+    function cambio() {
+      guardarCambio();
       clearTimeout(espera);
       espera = setTimeout(buscar, 250);
     }
@@ -684,6 +708,10 @@ _HTML_SCRIPT = """\
         else el.value = '';
       });
       $('filterInput').value = '';
+      $('sinRegion').checked = false;
+      document.querySelectorAll('#regiones input').forEach(function(el) {
+        el.checked = false;
+      });
       renderChips('incluir');
       renderChips('excluir');
       cambio();
@@ -702,7 +730,7 @@ _HTML_SCRIPT = """\
         : 'Sin definir';
     }
 
-    function renderOpciones(id, nombres, campo) {
+    function renderOpciones(id, nombres, campo, alCambiar) {
       var el = $(id);
       el.textContent = '';
       nombres.forEach(function(nombre) {
@@ -715,7 +743,7 @@ _HTML_SCRIPT = """\
             return x !== nombre;
           });
           if (input.checked) intereses[campo].push(nombre);
-          cambio();
+          alCambiar();
         };
         label.appendChild(input);
         label.appendChild(document.createTextNode(nombre));
@@ -879,12 +907,12 @@ _HTML_SCRIPT = """\
       intereses.rubros = intereses.rubros.filter(function(r) {
         return opciones.rubros.indexOf(r) >= 0;
       });
-      renderOpciones('rubros', opciones.rubros, 'rubros');
+      renderOpciones('rubros', opciones.rubros, 'rubros', cambio);
       var regiones = opciones.regiones.slice();
       intereses.regiones.forEach(function(r) {
         if (regiones.indexOf(r) < 0) regiones.push(r);
       });
-      renderOpciones('regiones', regiones, 'regiones');
+      renderOpciones('regiones', regiones, 'regiones', cambioRegion);
       renderResumen();
     }
 
@@ -944,11 +972,7 @@ _HTML_SCRIPT = """\
       rawCA = ca.items;
       caSearchUrl = ca.search_url || '';
       $('resultados').hidden = false;
-      $('conteo').textContent = lic.matched + ' de ' + lic.total +
-        ' licitaciones y ' + ca.matched + ' de ' + ca.total +
-        ' Compras \u00c1giles coinciden con tus intereses.';
-      $('badgeLic').textContent = lic.matched;
-      $('badgeCA').textContent = ca.matched;
+      totales = {lic: lic.total, ca: ca.total};
       var proxima = data.proxima_revision
         ? ' \u00b7 Pr\u00f3xima revisi\u00f3n: ' + data.proxima_revision : '';
       $('fetchedAtLic').textContent =
@@ -967,7 +991,40 @@ _HTML_SCRIPT = """\
             '" target="_blank" rel="noopener noreferrer">' +
             'Abrir buscador de Compra Ágil' +
             '<span class="sr-only"> (se abre en otra pestaña)</span></a>' : '');
+      pintarRegion();
+    }
+
+    function deRegion(items) {
+      var elegidas = intereses.regiones;
+      if (!elegidas.length) return items;
+      return items.filter(function(it) {
+        return it.region ? elegidas.indexOf(it.region) >= 0 : $('sinRegion').checked;
+      });
+    }
+
+    function pintarRegion() {
+      var elegidas = intereses.regiones;
+      var lic = deRegion(rawLic).length;
+      var ca = deRegion(rawCA).length;
+      $('regionResumen').textContent = elegidas.map(function(r) {
+        return r.replace(/^Regi\u00f3n (del |de )?/, '');  // "Maule"
+      }).join(', ') || 'Todas';
+      $('badgeLic').textContent = lic;
+      $('badgeCA').textContent = ca;
+      $('conteo').textContent = lic + ' de ' + totales.lic + ' licitaciones y ' +
+        ca + ' de ' + totales.ca + ' Compras \u00c1giles coinciden con tus intereses' +
+        (elegidas.length ? ' en la regi\u00f3n elegida.' : '.');
+      pintarSinRegion();
       filterList();
+    }
+
+    function pintarSinRegion() {
+      var n = (activeTab === 'lic' ? rawLic : rawCA).filter(function(it) {
+        return !it.region;
+      }).length;
+      $('sinRegionFila').hidden = !intereses.regiones.length || !n;
+      $('sinRegionTexto').textContent =
+        'Mostrar tambi\u00e9n ' + n + ' sin regi\u00f3n';
     }
 
     function switchTab(tab) {
@@ -979,7 +1036,8 @@ _HTML_SCRIPT = """\
       });
       $('filterLabel').textContent = tab === 'ca'
         ? 'Filtrar por título, código, organismo o región'
-        : 'Filtrar por título o código';
+        : 'Filtrar por título, código o región';
+      pintarSinRegion();
       filterList();
     }
 
@@ -987,7 +1045,7 @@ _HTML_SCRIPT = """\
       renderChips('incluir');
       renderChips('excluir');
       $('montoInput').value = intereses.monto_min || '';
-      $('soloCA').open = intereses.regiones.length > 0 || intereses.monto_min > 0;
+      $('soloCA').open = intereses.monto_min > 0;
       $('intereses').open = !hayIntereses();
       $('intereses').hidden = false;
       renderResumen();
@@ -1086,24 +1144,29 @@ _HTML_SCRIPT = """\
     }
 
     function renderLic(q) {
-      var visibles = rawLic.filter(function(it) {
+      var lista = deRegion(rawLic);
+      var visibles = lista.filter(function(it) {
         return !q || sinTildes(it.nombre).includes(q) ||
+               sinTildes(it.datos).includes(q) ||
                sinTildes(it.code).includes(q);
       });
-      pintarLista('resultsLic', rawLic, visibles, q,
-        'No se encontraron licitaciones coincidentes.', function(it) {
+      pintarLista('resultsLic', lista, visibles, q, rawLic.length
+        ? 'No hay licitaciones en la regi\u00f3n elegida.'
+        : 'No se encontraron licitaciones coincidentes.', function(it) {
           return tarjetaHtml('licitacion', it, it.url, 'Copiar enlace', it.url);
         });
     }
 
     function renderCA(q) {
-      var visibles = rawCA.filter(function(it) {
+      var lista = deRegion(rawCA);
+      var visibles = lista.filter(function(it) {
         return !q || sinTildes(it.nombre).includes(q) ||
                sinTildes(it.datos).includes(q) ||
                sinTildes(it.code).includes(q);
       });
-      pintarLista('resultsCA', rawCA, visibles, q,
-        'No se encontraron cotizaciones coincidentes.', function(it) {
+      pintarLista('resultsCA', lista, visibles, q, rawCA.length
+        ? 'No hay Compras \u00c1giles en la regi\u00f3n elegida.'
+        : 'No se encontraron cotizaciones coincidentes.', function(it) {
           return tarjetaHtml(
             'compra_agil', it, it.url || caSearchUrl, 'Copiar código', it.code);
         });
@@ -1228,6 +1291,7 @@ def _resultado(
                     "nombre": it.nombre,
                     "url": it.url,
                     "datos": it.datos,
+                    "region": it.region,
                     "cierre_fmt": info["cierre_fmt"],
                     "relative": info["relative"],
                     "is_urgent": info["is_urgent"],
@@ -1282,12 +1346,14 @@ def _coincide(
 
 @app.get("/api/opciones", dependencies=[Depends(exigir_usuario)])
 def opciones() -> dict[str, list[str]]:
-    """Rubros sugeridos y regiones presentes en las Compras Ágiles abiertas."""
+    """Rubros sugeridos y regiones presentes en lo abierto."""
     cfg = _leer_config()
-    items = _leer_catalogos()["compra_agil"].items
+    catalogos = _leer_catalogos().values()
     return {
         "rubros": [p.nombre for p in cfg.perfiles],
-        "regiones": sorted({it.region for it in items if it.region}),
+        "regiones": sorted(
+            {it.region for cat in catalogos for it in cat.items if it.region}
+        ),
     }
 
 
@@ -1311,9 +1377,7 @@ def search(
     )
 
     def compra_agil_de_interes(it: ItemGuardado) -> str | None:
-        # Sin región o monto informados se conserva: mejor mostrar que perder.
-        if intereses.regiones and it.region and it.region not in intereses.regiones:
-            return None
+        # Sin monto informado se conserva: mejor mostrar que perder.
         if it.monto_clp is not None and it.monto_clp < intereses.monto_min:
             return None
         return en_compra_agil(it)
