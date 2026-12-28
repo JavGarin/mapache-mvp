@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mapache-web",
+      "runtimeExecutable": "python3.13",
+      "runtimeArgs": ["-m", "mapache.web"],
+      "port": 8000
+    }
+  ]
+}

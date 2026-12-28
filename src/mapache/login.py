@@ -336,13 +336,15 @@ LOGIN_HTML = """\
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Entrar a Mapache</title>
   {favicon_tag}
+  {tema_script}
   <style>{style}
     .login { max-width: 400px; }
     .login .brand { justify-content: center; margin: 8px 0 20px; }
     .login .panel { display: grid; gap: 16px; padding: 24px; }
     .login #porCorreo:not([hidden]) { display: grid; gap: 16px; }
     .login form { margin: 0; gap: 16px; }
-    .login .btn-primary, .login .btn-sec { width: 100%; }
+    .login .panel .btn-primary, .login .panel .btn-sec { width: 100%; }
+    .login .controles { justify-content: flex-end; }
     .login form > div { display: grid; gap: 6px; }
     .login hr { border: none; border-top: 1px solid var(--border); }
     .login .error-box { margin: 0; }
@@ -357,6 +359,7 @@ LOGIN_HTML = """\
 </head>
 <body>
   <main class="container login">
+    <div class="controles">{tema_boton}</div>
     <div class="brand">{logo_img}<h1>Mapache</h1></div>
     <div class="panel">
       <p>Oportunidades de Mercado Público según tus intereses.</p>
@@ -398,7 +401,7 @@ LOGIN_HTML = """\
           Supabase. Puedes eliminar todo desde "Mi cuenta".</p>
       </details>
     </div>
-    <footer><p class="source-note">Fuente: Dirección ChileCompra</p></footer>
+    {pie}
   </main>
   {turnstile_script}
   <script>

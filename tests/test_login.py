@@ -552,3 +552,17 @@ def test_correo_de_la_sesion_se_muestra_en_mi_cuenta(cliente: TestClient) -> Non
     html = cliente.get("/").text
     assert "Entraste como ana@pyme.cl" in html
     assert "{correo}" not in html
+
+
+def test_acceso_tambien_permite_cambiar_de_tema(cliente: TestClient) -> None:
+    html = cliente.get("/").text
+    assert html.index("aplicarTema();") < html.index("<style>")
+    assert 'id="temaBtn"' in html
+    assert "{tema" not in html
+
+
+def test_acceso_indica_quien_lo_desarrolla(cliente: TestClient) -> None:
+    html = cliente.get("/").text
+    pie = html[html.index("<footer>") : html.index("</footer>")]
+    assert "Fuente: Dirección ChileCompra" in pie
+    assert 'href="https://atacama-dev.app/"' in pie

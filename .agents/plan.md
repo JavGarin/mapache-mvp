@@ -47,6 +47,11 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [x] **Filtro por región en todo rubro** (aprobado por el usuario, 2026-12-27; sirve a F6): sin
   llamadas nuevas a la API. ~69 % de las licitaciones abiertas queda con región; completar
   el resto con el detalle v1, solo si los invitados lo echan de menos.
+- [x] **Tema claro y logo nuevo** (pedido del usuario, 2026-12-28; sirve a F6): botón para
+  elegir tema en la web y en el acceso. El logo pixel en blanco y negro es del usuario.
+- [x] **Revisión UX/UI y crédito de Atacama Dev en el pie** (pedido del usuario, 2026-12-28;
+  sirve a F6). Por decidir con lo que digan los invitados: mostrar "Más adelante" por
+  partes (Construcción pasa de 600 tarjetas) y enlaces más visibles en tema claro.
 - [ ] **F5 Avisos por usuario** (después del lanzamiento): plan presentado el 2026-12-27, sin
   aprobar. Telegram, un mensaje por persona y corrida, marca "avisado hasta" por usuario.
   Esperar aprobación antes de programar.

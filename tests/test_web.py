@@ -210,7 +210,7 @@ def test_index_html_renders() -> None:
     assert "Coincide con" in resp.text
     assert "filterInput" in resp.text
     assert "Copiar enlace" in resp.text
-    assert "pixelated" in resp.text
+    assert 'class="logo" width="64" height="64"' in resp.text
 
 
 def test_filtro_de_texto_ignora_tildes() -> None:
@@ -590,11 +590,53 @@ def _contraste(uno: str, otro: str) -> float:
     return (claro + 0.05) / (oscuro + 0.05)
 
 
+def _paletas() -> list[dict[str, str]]:
+    """Colores claros, oscuros por sistema y oscuros por elección."""
+    bloques = re.findall(r":root[^{\s]* \{([^{}]*--bg[^{}]*)\}", web_module._HTML_STYLE)
+    return [dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", b)) for b in bloques]
+
+
+def test_tema_elegido_manda_sobre_el_del_sistema() -> None:
+    """Ambas vías al tema oscuro usan los mismos colores."""
+    claro, por_sistema, por_eleccion = _paletas()
+    assert claro["bg"] != por_eleccion["bg"]
+    assert por_sistema == por_eleccion
+    estilo = web_module._HTML_STYLE
+    assert ":root:not([data-tema=claro])" in estilo
+    assert ":root[data-tema=oscuro]" in estilo
+
+
+def test_tema_se_aplica_antes_de_pintar_y_se_puede_cambiar() -> None:
+    """El script va antes del estilo: si no, la página parpadea al cargar."""
+    html = TestClient(app).get("/").text
+    assert html.index("aplicarTema();") < html.index("<style>")
+    header = html[html.index("<header>") : html.index("</header>")]
+    assert 'id="temaBtn"' in header
+    assert "Tema claro" in header and "Tema oscuro" in header
+    assert "{tema" not in html
+
+
+def test_logo_se_distingue_en_ambos_temas() -> None:
+    """El logo es negro y transparente: en oscuro lleva contorno blanco."""
+    estilo = web_module._HTML_STYLE
+    assert "--logo-contorno: none" in estilo
+    assert estilo.count("--logo-contorno: drop-shadow(1px 0 0 #ffffff)") == 2
+    assert "filter: var(--logo-contorno)" in estilo
+    cliente = TestClient(app)
+    html = cliente.get("/").text
+    rutas = re.findall(r"/assets/[\w-]+\.png", html)
+    assert set(rutas) == {
+        "/assets/favicon.png",
+        "/assets/mapache64px.png",
+        "/assets/mapache.png",
+    }
+    assert all(cliente.get(r).status_code == 200 for r in rutas)
+
+
 @pytest.mark.parametrize("tema", [0, 1], ids=["claro", "oscuro"])
 def test_paleta_cumple_wcag_aa(tema: int) -> None:
     """Contraste AA en cada par que usa la interfaz: 4,5 en texto y 3 en bordes."""
-    bloques = re.findall(r":root \{([^}]*)\}", web_module._HTML_STYLE)
-    c = dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", bloques[tema]))
+    c = _paletas()[tema]
     fondos = ("bg", "card-bg", "tag-bg")
     pares = [(t, f) for t in ("text", "text-muted", "primary") for f in fondos]
     pares += [("on-primary", "primary"), ("on-primary", "primary-hover")]
@@ -639,3 +681,38 @@ def test_estilo_respeta_preferencias_y_tactil() -> None:
     assert "--tactil: 44px" in estilo
     assert ":active" in animado  # el botón se hunde al presionarlo
     assert "tabular-nums" in estilo
+
+
+def test_elegir_un_rubro_muestra_que_hay_resultados() -> None:
+    """En el celular los resultados quedan bajo el panel: un botón lleva a ellos."""
+    html = TestClient(app).get("/").text
+    form = html[html.index('id="interesesForm"') : html.index("</form>")]
+    assert 'id="verBtn"' in form
+    assert "position: sticky" in web_module._HTML_STYLE
+    assert "scroll-padding-bottom" in web_module._HTML_STYLE  # no tapa el foco
+    assert '<p id="conteo" class="conteo" role="status" tabindex="-1"' in html
+    assert "Sin definir" not in html  # la instrucción se ve arriba, en el resumen
+
+
+def test_marcar_una_opcion_no_cambia_su_ancho() -> None:
+    """La negrita ensanchaba el texto y movía los demás rubros."""
+    regla = re.search(
+        r"\.opciones label:has\(:checked\) \{([^}]*)\}", web_module._HTML_STYLE
+    )
+    assert regla and "font-weight" not in regla[1]
+    # El resumen de arriba tampoco: abierto, ocupa siempre una línea.
+    assert "details[open] #resumen {" in web_module._HTML_STYLE
+
+
+def test_sin_resultados_ofrece_una_salida() -> None:
+    html = TestClient(app).get("/").text
+    assert "Prueba con otro rubro o agrega una palabra." in html
+    assert "Cambiar mis intereses" in html
+    assert "function irA(tab)" in html  # la otra pestaña, si tiene resultados
+
+
+def test_pie_indica_la_fuente_y_quien_lo_desarrolla() -> None:
+    html = TestClient(app).get("/").text
+    pie = html[html.index("<footer>") : html.index("</footer>")]
+    assert pie.index("Fuente: Dirección ChileCompra") < pie.index("Atacama Dev")
+    assert 'href="https://atacama-dev.app/"' in pie
