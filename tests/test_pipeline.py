@@ -3,14 +3,16 @@
 import json
 import sqlite3
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from mapache.__main__ import main
+from mapache.compra_agil import CompraAgil
 from mapache.config import AppConfig, CompraAgilConfig
 from mapache.notifier import NotifierError, build_messages_with_lics
 from mapache.pipeline import run_pipeline
-from mapache.store import is_new, open_db
+from mapache.store import is_new, open_db, upsert_compras_agiles
 
 FIXED_NOW = "2026-10-21T15:00:00Z"
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "licitaciones_sample.json"
@@ -547,3 +549,48 @@ def test_cli_usa_database_url_solo_sin_db_explicito(
     assert cli.main(base) == 0
     assert calls[0]["url"] == ""
     assert calls[1]["url"] == "postgresql://u:p@h:5432/d"
+
+
+@pytest.fixture()
+def una_licitacion(tmp_path: Path) -> Path:
+    """Listado con una licitación que coincide."""
+    fixture = tmp_path / "lics.json"
+    lic = {
+        "CodigoExterno": "100-9-LE26",
+        "Nombre": "Desarrollo de software",
+        "CodigoEstado": 5,
+        "FechaCierre": "2026-11-05T18:00:00",
+    }
+    fixture.write_text(json.dumps({"Listado": [lic]}), encoding="utf-8")
+    return fixture
+
+
+def test_pipeline_completa_la_region(
+    db: sqlite3.Connection, una_licitacion: Path
+) -> None:
+    """La licitación toma la región de su unidad compradora."""
+    ca = CompraAgil("100-1-COT26", "X", "publicada", "", region="Región del Maule")
+    upsert_compras_agiles(db, [ca], now=FIXED_NOW)
+
+    run_pipeline(
+        make_config(), db, MockNotifier(), una_licitacion, now_fn=lambda: FIXED_NOW
+    )
+    (region,) = db.execute(
+        "SELECT region FROM items WHERE source = 'licitacion'"
+    ).fetchone()
+    assert region == "Región del Maule"
+
+
+def test_fallo_al_completar_la_region_no_detiene_los_avisos(
+    db: sqlite3.Connection, una_licitacion: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    notifier = MockNotifier()
+    with patch(
+        "mapache.pipeline.completar_regiones", side_effect=RuntimeError("secreto")
+    ):
+        run_pipeline(
+            make_config(), db, notifier, una_licitacion, now_fn=lambda: FIXED_NOW
+        )
+    assert notifier.messages
+    assert "RuntimeError" in caplog.text
+    assert "secreto" not in caplog.text

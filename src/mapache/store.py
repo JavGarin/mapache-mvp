@@ -8,7 +8,8 @@ Tablas (en Postgres las crea ``supabase/migrations``; en SQLite, ``open_db``):
 - ``sent(code, sent_at)``: licitaciones ya notificadas (deduplicación).
 - ``items(source, code, nombre, cierre, url, first_seen_at, last_seen_at,
   organismo, region, monto_clp)``: catálogo completo ingerido, una fila por
-  (fuente, código). ``cierre`` en UTC. Los tres últimos, solo en Compra Ágil.
+  (fuente, código). ``cierre`` en UTC. ``organismo`` y ``monto_clp``, solo en Compra
+  Ágil; en licitaciones, ``region`` se deduce (``completar_regiones``).
 - ``sync_state(source, watermark, updated_at)``: marca de agua por fuente.
 - ``invitados``, ``sesiones`` e ``intentos_codigo``: acceso a la web (ver
   ``cuentas``).
@@ -25,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from mapache.client import Licitacion
+from mapache.client import BASE_DETAIL_URL, Licitacion
 from mapache.compra_agil import CompraAgil, ficha_url, linea_datos
 
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
@@ -112,9 +113,16 @@ def _sql(conn: Conn, query: str) -> str:
     return query.replace("?", "%s")
 
 
+def _split_part(texto: str, separador: str, n: int) -> str:
+    """``split_part`` de Postgres, que SQLite no trae."""
+    partes = texto.split(separador)
+    return partes[n - 1] if n <= len(partes) else ""
+
+
 def open_db(path: Path) -> sqlite3.Connection:
     """Abre (o crea) la base SQLite local y asegura el esquema."""
     conn = sqlite3.connect(path)
+    conn.create_function("split_part", 3, _split_part, deterministic=True)
     for ddl in _SQLITE_DDL:
         conn.execute(ddl)
     existentes = {fila[1] for fila in conn.execute("PRAGMA table_info(items)")}
@@ -196,7 +204,10 @@ def _cierre_utc(fecha_cierre: str) -> str | None:
 
 
 def _upsert_items(conn: Conn, rows: list[tuple]) -> None:
-    """Upsert en ``items``: conserva ``first_seen_at``, actualiza el resto."""
+    """Upsert en ``items``: conserva ``first_seen_at``, actualiza el resto.
+
+    Una fila sin región conserva la que ya tenía (``completar_regiones``).
+    """
     if not rows:
         return
     query = _sql(
@@ -208,7 +219,8 @@ def _upsert_items(conn: Conn, rows: list[tuple]) -> None:
         "ON CONFLICT (source, code) DO UPDATE SET "
         "nombre = excluded.nombre, cierre = excluded.cierre, "
         "url = excluded.url, last_seen_at = excluded.last_seen_at, "
-        "organismo = excluded.organismo, region = excluded.region, "
+        "organismo = excluded.organismo, "
+        "region = COALESCE(excluded.region, items.region), "
         "monto_clp = excluded.monto_clp",
     )
     with closing(conn.cursor()) as cur:
@@ -240,6 +252,27 @@ def upsert_licitaciones(conn: Conn, lics: list[Licitacion], now: str) -> None:
             for lic in lics
         ],
     )
+
+
+def completar_regiones(conn: Conn) -> int:
+    """Da región a las licitaciones que no la tienen; devuelve cuántas.
+
+    El listado v1 no la trae, pero el código empieza con la unidad compradora, igual
+    que en Compra Ágil. Se usa solo si esa unidad compra siempre en la misma región.
+    Todo ocurre dentro de la base: no descarga filas (egress).
+    """
+    with closing(conn.cursor()) as cur:
+        cur.execute(
+            "UPDATE items SET region = m.region FROM ("
+            "SELECT split_part(code, '-', 1) AS unidad, MIN(region) AS region "
+            "FROM items WHERE source = 'compra_agil' AND region IS NOT NULL "
+            "GROUP BY split_part(code, '-', 1) HAVING COUNT(DISTINCT region) = 1"
+            ") AS m WHERE items.source = 'licitacion' AND items.region IS NULL "
+            "AND split_part(items.code, '-', 1) = m.unidad"
+        )
+        completadas = cur.rowcount
+    conn.commit()
+    return completadas
 
 
 def upsert_compras_agiles(conn: Conn, items: list[CompraAgil], now: str) -> None:
@@ -303,6 +336,7 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
 
     Licitaciones: solo las del último listado, porque la API v1 entrega todas las
     activas y una ausente fue retirada. Compra Ágil es incremental: se usan todas.
+    El enlace se arma con el código: leerlo era un tercio de cada lectura (egress).
 
     Args:
         now: Instante actual en ISO UTC.
@@ -311,7 +345,7 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
         _sql(conn, "SELECT MAX(last_seen_at) FROM items WHERE source = ?"), (source,)
     ).fetchone()
     query = (
-        "SELECT code, nombre, cierre, url, organismo, region, monto_clp FROM items "
+        "SELECT code, nombre, cierre, organismo, region, monto_clp FROM items "
         "WHERE source = ? AND (cierre IS NULL OR cierre > ?)"
     )
     params = [source, now]
@@ -319,6 +353,7 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
         query += " AND last_seen_at = ?"
         params.append(ultimo)
     query += " ORDER BY cierre IS NULL, cierre, code"
+    enlace = BASE_DETAIL_URL.__add__ if source == "licitacion" else ficha_url
     rows = conn.execute(_sql(conn, query), tuple(params)).fetchall()
     return Catalogo(
         items=[
@@ -326,12 +361,12 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
                 code,
                 nombre,
                 _a_datetime(cierre),
-                url or "",
+                enlace(code),
                 linea_datos(organismo, region, monto),
                 region,
                 monto,
             )
-            for code, nombre, cierre, url, organismo, region, monto in rows
+            for code, nombre, cierre, organismo, region, monto in rows
         ],
         actualizado=_a_datetime(ultimo),
     )
