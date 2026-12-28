@@ -21,23 +21,38 @@ perfiles:
   - nombre: Construcción y obras
     include:
       [
-        construccion, obra civil, obra de habilitacion, reparacion de techumbre,
-        reparacion de cubierta, remodelacion, ampliacion, pavimentacion, conservacion,
-        mejoramiento
+        construccion, obra civil, obra menor, obra de habilitacion, habilitacion,
+        reposicion, techumbre, reparacion de cubierta, cambio de cubierta, cierre
+        perimetral, radier, tabique, remodelacion, ampliacion, pavimentacion,
+        conservacion, mejoramiento
       ]
     exclude:
       [
-        material de construccion, materiales, adquisicion, ampliacion de plazo, software
+        material de construccion, materiales, madera, compra de pintura, adquisicion,
+        ampliacion de plazo, software, mobiliario proyecto, mobiliario deportivo,
+        impresion, ambulancia, ecografo, rayos x, ventilador mecanico, bodega folio,
+        chiller, equipo electronico, camion, maquinaria municipal, videovigilancia,
+        televigilancia, teleproteccion, habilitacion tecnologica, servicio de limpieza,
+        asesoria tecnica, asesoria tec, asesoria fiscalizador, asesoria de proyecto,
+        asesoria a la inspeccion, inspeccion tecnica, contratacion ato, consultoria,
+        estudio de, estudio para, diseno construccion, diseno proyecto, diseno
+        mejoramiento, diseno de mejoramiento, diseno pavimentacion, diseno ampliacion,
+        diseno reposicion
       ]
   - nombre: Alimentación y eventos
     include:
       [
-        alimentacion, coffee break, coffe break, coffee, colacion, banqueteria,
-        catering, almuerzo, produccion de evento, servicio de evento, coctel
+        alimentacion, coffee break, coffe break, coffee, colacion, desayuno,
+        banqueteria, catering, almuerzo, coctel, evento, festival, amplificacion
       ]
     exclude:
       [
-        equipo de alimentacion, alimentacion electrica, alimentacion animal, bomba
+        equipo de alimentacion, alimentacion electrica, fuente de alimentacion,
+        alimentacion animal, forraje, bomba, sonda, tomografo, montacargas, extraccion
+        de humo, central de alimentacion, departamento de alimentacion, abarrote,
+        tarjeta de alimentacion, beca de alimentacion, guardia privado, seguro
+        responsabilidad, seguro de responsabilidad, merchandising, plataforma de
+        registro, cobertura de medio, climatizacion, guirnalda, silla, obra de danza
       ]
   - nombre: Transporte
     include:
