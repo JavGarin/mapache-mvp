@@ -204,6 +204,18 @@ def format_cierre_info(
     }
 
 
+# Un solo lugar para los colores oscuros: se usan por sistema y por elección.
+_TEMA_OSCURO = """{
+      color-scheme: dark;
+      --bg: #13131f; --card-bg: #1e1e2d; --text: #f3efe8;
+      --text-muted: #b5b3bd; --border: #34344a; --campo: #85859a;
+      --primary: #f8e8d4; --primary-hover: #ffffff; --on-primary: #15152a;
+      --tag-bg: #2b2b3d; --urgent-bg: #5a2a16; --urgent-text: #ffdcc6;
+      --error-bg: #541722; --error-text: #ffdade;
+      --logo-contorno: drop-shadow(1px 0 0 #ffffff) drop-shadow(-1px 0 0 #ffffff)
+        drop-shadow(0 1px 0 #ffffff) drop-shadow(0 -1px 0 #ffffff);
+    }"""
+
 _HTML_STYLE = """
     :root {
       color-scheme: light dark; --tactil: 44px;
@@ -212,16 +224,13 @@ _HTML_STYLE = """
       --primary: #1b1b38; --primary-hover: #3a3a63; --on-primary: #ffffff;
       --tag-bg: #e9e8e4; --urgent-bg: #ffe0cc; --urgent-text: #7a2e0e;
       --error-bg: #fbe1e3; --error-text: #8a1526;
+      --logo-contorno: none;
     }
     @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #13131f; --card-bg: #1e1e2d; --text: #f3efe8;
-        --text-muted: #b5b3bd; --border: #34344a; --campo: #85859a;
-        --primary: #f8e8d4; --primary-hover: #ffffff; --on-primary: #15152a;
-        --tag-bg: #2b2b3d; --urgent-bg: #5a2a16; --urgent-text: #ffdcc6;
-        --error-bg: #541722; --error-text: #ffdade;
-      }
+      :root:not([data-tema=claro]) {oscuro}
     }
+    :root[data-tema=oscuro] {oscuro}
+    :root[data-tema=claro] { color-scheme: light; }
     * { box-sizing: border-box; margin: 0; padding: 0; min-width: 0; }
     [hidden] { display: none !important; }
     body {
@@ -251,7 +260,13 @@ _HTML_STYLE = """
     }
     header { margin-bottom: 16px; }
     .brand { display: flex; align-items: center; gap: 12px; }
-    .logo { width: 48px; height: 48px; image-rendering: pixelated; }
+    /* 64 px es su tamaño real: a otro, los píxeles del dibujo se deforman. */
+    .logo { width: 64px; height: 64px; filter: var(--logo-contorno); }
+    .controles { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tema span { display: inline-flex; align-items: center; gap: 8px; }
+    .tema svg { flex: none; width: 20px; height: 20px; }
+    [data-tema=claro] .tema .a-claro,
+    [data-tema=oscuro] .tema .a-oscuro { display: none; }
     h1 { font-size: 1.5rem; line-height: 1.2; }
 
     .btn-primary, .btn-sec {
@@ -295,8 +310,10 @@ _HTML_STYLE = """
       min-height: var(--tactil); padding: 6px 14px; cursor: pointer;
       border: 1px solid var(--campo); border-radius: 22px;
     }
+    /* Sin negrita: ensancha el texto y mueve las demás opciones. */
     .opciones label:has(:checked) {
-      border-color: var(--primary); background: var(--tag-bg); font-weight: 600;
+      border-color: var(--primary); background: var(--tag-bg);
+      box-shadow: inset 0 0 0 1px var(--primary);
     }
     .opciones input {
       accent-color: var(--primary); flex: none; width: 20px; height: 20px;
@@ -327,6 +344,17 @@ _HTML_STYLE = """
       width: var(--tactil); height: var(--tactil); font-size: 1.25rem;
     }
 
+    /* En el celular los resultados quedan bajo el panel: se llega con este botón. */
+    .ver {
+      position: sticky; bottom: 0; padding: 10px 0;
+      background: var(--card-bg); border-top: 1px solid var(--border);
+    }
+    .ver .btn-primary { width: 100%; }
+    html { scroll-padding-bottom: 80px; }  /* el botón fijo no tapa el foco */
+    /* Una línea: si creciera al elegir, los rubros se moverían bajo el dedo. */
+    details[open] #resumen {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     .conteo { flex: 1 1 14rem; font-weight: 600; }
     .busqueda { margin-bottom: 16px; }
     .tabs { display: flex; margin-bottom: 16px; }
@@ -386,7 +414,16 @@ _HTML_STYLE = """
       background: var(--error-bg); color: var(--error-text);
       border-radius: 8px; padding: 8px 12px;
     }
+    .source-note a { display: inline-block; padding: 4px 0; }
     .empty-state { text-align: center; padding: 40px 16px; }
+    .empty-state .btn-sec { margin-top: 12px; }
+
+    @media (max-width: 480px) {
+      .tema .texto {
+        position: absolute; width: 1px; height: 1px;
+        overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+      }
+    }
 
     @media (min-width: 700px) {
       body { padding: 24px; }
@@ -411,7 +448,51 @@ _HTML_STYLE = """
         forced-color-adjust: none; background: Highlight; color: HighlightText;
       }
     }
-"""
+""".replace("{oscuro}", _TEMA_OSCURO)
+
+# Va antes del estilo para que la página no parpadee. Sin elección guardada, sigue al
+# sistema; elegir lo mismo que el sistema borra la elección.
+_TEMA_SCRIPT = """\
+<script>
+    var CLAVE_TEMA = 'mapache.tema';
+    var sistemaOscuro = matchMedia('(prefers-color-scheme: dark)');
+
+    function temaSistema() { return sistemaOscuro.matches ? 'oscuro' : 'claro'; }
+
+    function aplicarTema() {
+      var tema = null;
+      try { tema = localStorage.getItem(CLAVE_TEMA); } catch(e) {}
+      if (tema !== 'claro' && tema !== 'oscuro') tema = temaSistema();
+      document.documentElement.dataset.tema = tema;
+    }
+
+    function cambiarTema() {
+      var raiz = document.documentElement;
+      var tema = raiz.dataset.tema === 'oscuro' ? 'claro' : 'oscuro';
+      raiz.dataset.tema = tema;
+      try {
+        if (tema === temaSistema()) localStorage.removeItem(CLAVE_TEMA);
+        else localStorage.setItem(CLAVE_TEMA, tema);
+      } catch(e) {}
+    }
+
+    aplicarTema();
+    sistemaOscuro.addEventListener('change', aplicarTema);
+    window.addEventListener('storage', aplicarTema);  // otras pestañas
+  </script>"""
+
+_TEMA_BOTON = """\
+<button type="button" id="temaBtn" class="btn-sec tema" onclick="cambiarTema()">
+          <span class="a-claro"><svg viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2
+            M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4
+            M17.7 6.3l1.4-1.4"/></svg><span class="texto">Tema claro</span></span>
+          <span class="a-oscuro"><svg viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="2" stroke-linejoin="round"
+            aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+            </svg><span class="texto">Tema oscuro</span></span>
+        </button>"""
 
 _HTML_HEAD = """\
 <!DOCTYPE html>
@@ -421,6 +502,7 @@ _HTML_HEAD = """\
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mapache \u2014 Oportunidades en Mercado P\u00fablico</title>
   {favicon_tag}
+  {tema_script}
   <style>{style}</style>
 </head>"""
 
@@ -433,7 +515,10 @@ _HTML_BODY = """\
         {logo_img}
         <h1>Mapache</h1>
       </div>
-      {cuenta}
+      <div class="controles">
+        {tema_boton}
+        {cuenta}
+      </div>
     </header>
 
     <main id="contenido" tabindex="-1">
@@ -492,13 +577,18 @@ _HTML_BODY = """\
           <button type="button" id="limpiarBtn" class="btn-sec"
                   onclick="limpiar()">Limpiar todo</button>
         </div>
+        <div id="ver" class="ver" hidden>
+          <button type="button" id="verBtn" class="btn-primary"
+                  onclick="verResultados()">Ver resultados</button>
+        </div>
       </form>
     </details>
 
     {mi_cuenta}
 
     <div class="pie busqueda">
-      <p id="conteo" class="conteo" role="status" aria-live="polite"></p>
+      <p id="conteo" class="conteo" role="status" tabindex="-1"
+         aria-live="polite"></p>
       <button id="searchBtn" type="button" class="btn-sec" hidden
               onclick="actualizar()">Reintentar</button>
     </div>
@@ -551,8 +641,16 @@ _HTML_BODY = """\
       </div>
     </section>
     </main>
-    <footer><p class="source-note">Fuente: Dirección ChileCompra</p></footer>
+    {pie}
   </div>"""
+
+_HTML_PIE = """\
+<footer><div class="source-note">
+      <p>Fuente: Dirección ChileCompra</p>
+      <p>Producto desarrollado por
+        <a href="https://atacama-dev.app/" target="_blank" rel="noopener">
+          Atacama Dev<span class="sr-only"> (se abre en otra pestaña)</span></a></p>
+    </div></footer>"""
 
 _HTML_MI_CUENTA = """\
 <details id="miCuenta" class="panel" hidden>
@@ -585,6 +683,7 @@ _HTML_SCRIPT = """\
   <script>
     var CUENTA = {con_cuenta};  // con login, los datos viven en la cuenta
     var CLAVE = 'mapache.intereses';
+    var GUIA = 'Elige un rubro o palabra';
     var cuentaLista = !CUENTA;
     var opiniones = {};
     var porGuardar = false;
@@ -727,7 +826,7 @@ _HTML_SCRIPT = """\
       $('resumen').textContent = partes.length
         ? partes.slice(0, 3).join(', ') +
           (partes.length > 3 ? ' y ' + (partes.length - 3) + ' m\u00e1s' : '')
-        : 'Sin definir';
+        : GUIA;
     }
 
     function renderOpciones(id, nombres, campo, alCambiar) {
@@ -940,8 +1039,9 @@ _HTML_SCRIPT = """\
           if (mio !== turno) return;
           mostrarError('errorBox', '');
           $('resultados').hidden = true;
-          $('conteo').textContent =
-            'Elige un rubro o agrega una palabra para ver oportunidades.';
+          $('conteo').textContent = '';  // la guía ya se ve arriba, en el resumen
+          $('ver').hidden = true;
+          anunciar(GUIA);
           return;
         }
         var data = await pedir('/api/search', {
@@ -960,6 +1060,7 @@ _HTML_SCRIPT = """\
         $('resultados').hidden = true;
         $('conteo').textContent = '';
         mostrarError('errorBox', err.message || 'Error al buscar.');
+        pintarVer('No se pudo buscar. Ver detalle');
       } finally {
         if (mio === turno) btn.removeAttribute('aria-disabled');
       }
@@ -1014,8 +1115,43 @@ _HTML_SCRIPT = """\
       $('conteo').textContent = lic + ' de ' + totales.lic + ' licitaciones y ' +
         ca + ' de ' + totales.ca + ' Compras \u00c1giles coinciden con tus intereses' +
         (elegidas.length ? ' en la regi\u00f3n elegida.' : '.');
+      pintarVer(lic + ca ? 'Ver ' + (lic + ca) +
+        (lic + ca === 1 ? ' resultado' : ' resultados')
+        : 'Sin resultados. Ver opciones');
       pintarSinRegion();
       filterList();
+    }
+
+    function pintarVer(texto) {
+      $('verBtn').textContent = texto;
+      $('ver').hidden = false;
+    }
+
+    function verResultados() {
+      $('intereses').open = false;
+      $('intereses').scrollIntoView();
+      $('conteo').focus({preventScroll: true});
+    }
+
+    function irA(tab) {
+      switchTab(tab);
+      $(tab === 'lic' ? 'tabLic' : 'tabCA').focus();
+    }
+
+    function cambiarIntereses() {
+      $('intereses').open = true;
+      $('intereses').scrollIntoView();
+      $('intereses').querySelector('summary').focus({preventScroll: true});
+    }
+
+    // Lista vacía: lleva a la otra pestaña si tiene algo; si no, a cambiar intereses.
+    function salidaHtml(otra, nombre, cantidad) {
+      return cantidad
+        ? '<br><button type="button" class="btn-sec" onclick="irA(\\'' + otra +
+          '\\')">Ver ' + nombre + ' (' + cantidad + ')</button>'
+        : ' Prueba con otro rubro o agrega una palabra.<br>' +
+          '<button type="button" class="btn-sec" onclick="cambiarIntereses()">' +
+          'Cambiar mis intereses</button>';
     }
 
     function pintarSinRegion() {
@@ -1150,9 +1286,10 @@ _HTML_SCRIPT = """\
                sinTildes(it.datos).includes(q) ||
                sinTildes(it.code).includes(q);
       });
-      pintarLista('resultsLic', lista, visibles, q, rawLic.length
+      pintarLista('resultsLic', lista, visibles, q, (rawLic.length
         ? 'No hay licitaciones en la regi\u00f3n elegida.'
-        : 'No se encontraron licitaciones coincidentes.', function(it) {
+        : 'Hoy no hay licitaciones abiertas para tus intereses.') +
+        salidaHtml('ca', 'Compra \u00c1gil', deRegion(rawCA).length), function(it) {
           return tarjetaHtml('licitacion', it, it.url, 'Copiar enlace', it.url);
         });
     }
@@ -1164,9 +1301,10 @@ _HTML_SCRIPT = """\
                sinTildes(it.datos).includes(q) ||
                sinTildes(it.code).includes(q);
       });
-      pintarLista('resultsCA', lista, visibles, q, rawCA.length
+      pintarLista('resultsCA', lista, visibles, q, (rawCA.length
         ? 'No hay Compras \u00c1giles en la regi\u00f3n elegida.'
-        : 'No se encontraron cotizaciones coincidentes.', function(it) {
+        : 'Hoy no hay Compras \u00c1giles abiertas para tus intereses.') +
+        salidaHtml('lic', 'Licitaciones', deRegion(rawLic).length), function(it) {
           return tarjetaHtml(
             'compra_agil', it, it.url || caSearchUrl, 'Copiar código', it.code);
         });
@@ -1228,16 +1366,22 @@ def index(request: Request, aviso: str | None = None) -> HTMLResponse:
     )
     has_logo = get_logo_exists()
     favicon_tag = (
-        '<link rel="icon" type="image/png" href="/assets/mapache.png">'
+        '<link rel="icon" type="image/png" href="/assets/favicon.png">'
         if has_logo
         else ""
     )
     logo_img = (
-        '<img src="/assets/mapache64px.png" alt="" class="logo">' if has_logo else ""
+        '<img src="/assets/mapache64px.png" srcset="/assets/mapache.png 2x" alt=""'
+        ' class="logo" width="64" height="64">'
+        if has_logo
+        else ""
     )
     html = (
         pagina.replace("{favicon_tag}", favicon_tag)
         .replace("{logo_img}", logo_img)
+        .replace("{tema_script}", _TEMA_SCRIPT)
+        .replace("{tema_boton}", _TEMA_BOTON)
+        .replace("{pie}", _HTML_PIE)
         .replace("{style}", _HTML_STYLE)
         .replace("{mi_cuenta}", _HTML_MI_CUENTA if usuario else "")
         .replace("{con_cuenta}", "true" if usuario else "false")
