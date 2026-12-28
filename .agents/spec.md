@@ -73,7 +73,7 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 - `compra_agil`:
   - `search_url`: URL al buscador oficial de Compra Ágil, sin fechas: por defecto muestra
     las publicadas del último mes.
-  - `max_pages`: tope de `fetch_publicadas` (sin uso desde que la web lee la base).
+  - `max_pages`: sin uso desde que la web lee la base.
   - `include` / `exclude`: listas de matching para cotizaciones Compra Ágil.
 
 ## Presupuesto de Solicitudes y Reintentos
@@ -86,6 +86,11 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   y las no verificadas se avisan igual. Con seed no se consulta.
 - Ingesta Compra Ágil (bot): incremental desde la marca de agua (~63 páginas cada 12 h;
   primera carga 48 h, ~130 páginas), tope 200 páginas.
+- Relectura (bot, `releer_abiertas`): al final de cada corrida relee las abiertas publicadas
+  hace más de 24 h y actualiza su cierre, para no dar por cerradas las de segundo llamado.
+  15–70 páginas (~6 s cada una), tope 100. No corre en la primera carga ni mueve la marca de
+  agua. Avisa solo las que nunca se avisaron, sin consultar el detalle. Si falla, queda en el
+  log y la corrida sigue. Una compra puede verse cerrada hasta 12 h tras pasar a segundo llamado.
 - Reintentos: 2 con backoff (2 s, 6 s) solo ante 5xx o timeout. 4xx falla de inmediato.
 - HTTP 429 v1: error explícito, sin reintento. v2 (límite de ráfaga medido): espera 60 s y
   reintenta 2 veces; si persiste, error explícito. Nunca se rota ticket ni IP.

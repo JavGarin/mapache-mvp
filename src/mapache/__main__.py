@@ -19,6 +19,7 @@ from mapache.pipeline import (
     FUENTE_CA,
     confirmar_compra_agil,
     notificar_compra_agil,
+    releer_abiertas,
     run_pipeline,
     sync_compra_agil,
 )
@@ -137,6 +138,16 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     # Solo tras avisar: si el envío falla, el lote se relee.
                     confirmar_compra_agil(conn, items_ca)
+                # Al final: si falla, lo nuevo ya quedó guardado y avisado.
+                if not primera:
+                    try:
+                        releidas = releer_abiertas(conn, ticket=config.mp_ticket)
+                    except CompraAgilError as exc:
+                        logger.warning("Compra Ágil: relectura fallida: %s", exc)
+                    else:
+                        enviadas_ca += notificar_compra_agil(
+                            conn, releidas, config, notifier, seed=args.seed
+                        )
         finally:
             conn.close()
 

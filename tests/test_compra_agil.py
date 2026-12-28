@@ -125,6 +125,35 @@ def test_fetch_publicadas_pagination_and_headers() -> None:
         assert called_headers["Accept"] == "application/json"
 
 
+def _pagina(total_paginas: int) -> MagicMock:
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = {
+        "success": "OK",
+        "payload": {"items": [], "paginacion": {"total_paginas": total_paginas}},
+    }
+    return resp
+
+
+def test_fetch_publicadas_hasta_acota_y_ordena() -> None:
+    with patch("requests.get", return_value=_pagina(1)) as mock_get:
+        fetch_publicadas(ticket="t", hasta="2026-12-27T18:00:00")
+        fetch_publicadas(ticket="t")
+    con_hasta, sin_hasta = (c.kwargs["params"] for c in mock_get.call_args_list)
+    assert con_hasta["publicado_hasta"] == "2026-12-27T18:00:00"
+    assert con_hasta["ordenar_por"] == "FechaPublicacion"
+    assert con_hasta["estado"] == "publicada"
+    assert set(sin_hasta) == {"estado", "tamano_pagina", "numero_pagina"}
+
+
+@pytest.mark.parametrize("total, avisa", [(3, True), (2, False)])
+def test_fetch_publicadas_avisa_si_queda_truncada(
+    total: int, avisa: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    with patch("requests.get", return_value=_pagina(total)):
+        fetch_publicadas(ticket="t", max_pages=2, sleep_fn=MagicMock())
+    assert ("truncad" in caplog.text.lower()) is avisa
+
+
 def test_fetch_publicadas_retries_on_5xx_and_timeout() -> None:
     """Reintenta ante 500 o Timeout y lanza CompraAgilError si persisten."""
     mock_500 = MagicMock()

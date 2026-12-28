@@ -73,6 +73,7 @@ def test_humo_bot_y_web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         ("run_pipeline", AHORA),
         ("sync_compra_agil", AHORA_CA),
         ("notificar_compra_agil", AHORA_CA),
+        ("releer_abiertas", AHORA_CA),
     ):
         original = getattr(cli, nombre)
         monkeypatch.setattr(cli, nombre, partial(original, now_fn=lambda a=ahora: a))

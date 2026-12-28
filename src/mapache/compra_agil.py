@@ -297,8 +297,13 @@ def fetch_publicadas(
     max_pages: int = 10,
     timeout: int | float = _TIMEOUT,
     sleep_fn: Callable[[float], None] = time.sleep,
+    hasta: str | None = None,
 ) -> list[CompraAgil]:
-    """Obtiene todas las cotizaciones publicadas, con paginación y pausa."""
+    """Obtiene todas las cotizaciones publicadas, con paginación y pausa.
+
+    Con ``hasta`` (hora de Chile, ``YYYY-MM-DDTHH:MM:SS``), solo las publicadas
+    antes de ese momento, de la más reciente a la más antigua.
+    """
     headers = {"ticket": ticket, "Accept": "application/json"}
     url = BASE_URL + _ENDPOINT
     all_items: list[CompraAgil] = []
@@ -312,6 +317,8 @@ def fetch_publicadas(
             "tamano_pagina": _PAGE_SIZE,
             "numero_pagina": page,
         }
+        if hasta:
+            params |= {"publicado_hasta": hasta, "ordenar_por": "FechaPublicacion"}
         resp = _get_with_retry(url, headers=headers, params=params, timeout=timeout)
         request_count += 1
 
@@ -337,6 +344,8 @@ def fetch_publicadas(
 
         if page >= total_paginas:
             break
+    else:
+        logger.warning("compra_agil: lectura truncada en %d páginas", max_pages)
 
     logger.info(
         "compra_agil: fetch completado — %d solicitudes, %d ítems totales",

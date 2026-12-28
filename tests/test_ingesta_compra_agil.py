@@ -18,11 +18,20 @@ from mapache.compra_agil import (
 from mapache.notifier import NotifierError
 from mapache.pipeline import (
     CA_MAX_DETALLES,
+    CA_MAX_PAGINAS_RELECTURA,
     confirmar_compra_agil,
     notificar_compra_agil,
+    releer_abiertas,
     sync_compra_agil,
 )
-from mapache.store import get_watermark, open_db, set_watermark, upsert_compras_agiles
+from mapache.store import (
+    get_watermark,
+    listar_abiertos,
+    mark_sent,
+    open_db,
+    set_watermark,
+    upsert_compras_agiles,
+)
 
 # 19:52 UTC = 16:52 en Santiago (UTC-3 en diciembre)
 NOW = "2026-12-11T19:52:00+00:00"
@@ -175,7 +184,8 @@ def _stub_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MagicMock:
     )
     sync = MagicMock(return_value=[])
     monkeypatch.setattr(cli, "sync_compra_agil", sync)
-    monkeypatch.setattr(cli, "notificar_compra_agil", MagicMock())
+    monkeypatch.setattr(cli, "notificar_compra_agil", MagicMock(return_value=0))
+    monkeypatch.setattr(cli, "releer_abiertas", MagicMock(return_value=[]))
     return sync
 
 
@@ -423,6 +433,134 @@ def test_cli_fallo_de_telegram_no_pierde_avisos(
     conn = open_db(db_path)
     assert get_watermark(conn, "compra_agil") == "2026-12-11T15:30:00"
     conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Segundo llamado: la API extiende el cierre y conserva la fecha de publicación
+# ---------------------------------------------------------------------------
+
+# Muestra real (2961-1102-COT26, 2026-12-28): solo cambian las fechas de prueba.
+SEGUNDO_LLAMADO = {
+    "success": "OK",
+    "payload": {
+        "items": [
+            {
+                "codigo": "2961-1102-COT26",
+                "nombre": "Compra 2961-1102-COT26",
+                "estado": {"id_estado": 2, "codigo": "publicada"},
+                "convocatoria": {
+                    "estado_convocatoria": 2,
+                    "descripcion": "Segundo llamado",
+                },
+                "fechas": {
+                    "fecha_publicacion": "2026-12-09 11:32",
+                    "fecha_cierre": "2026-12-12 08:53",
+                    "fecha_cierre_primer_llamado": "2026-12-10T11:35:00Z",
+                    "fecha_cierre_segundo_llamado": "2026-12-12T08:53:39.617Z",
+                },
+            }
+        ]
+    },
+}
+
+
+def _cerrada_en_primer_llamado(db: sqlite3.Connection) -> None:
+    """La base conoce la compra solo con el cierre del primer llamado."""
+    vieja = _ca("2961-1102-COT26", "2026-12-09 11:32", "2026-12-10T14:35:00+00:00")
+    upsert_compras_agiles(db, [vieja], now="2026-12-09T23:17:00+00:00")
+    set_watermark(db, "compra_agil", "2026-12-11T08:00:00", now=NOW)
+
+
+def test_releer_reabre_la_compra_en_segundo_llamado(db: sqlite3.Connection) -> None:
+    _cerrada_en_primer_llamado(db)
+    assert listar_abiertos(db, "compra_agil", NOW).items == []
+    fetch = MagicMock(return_value=parse_compra_agil(SEGUNDO_LLAMADO))
+
+    items = releer_abiertas(db, ticket="t", now_fn=lambda: NOW, fetch_fn=fetch)
+
+    # Publicadas hace más de 24 h, en hora de Chile.
+    assert fetch.call_args.kwargs["hasta"] == "2026-12-10T16:52:00"
+    assert fetch.call_args.kwargs["max_pages"] == CA_MAX_PAGINAS_RELECTURA
+    assert [ca.codigo for ca in items] == ["2961-1102-COT26"]
+    (abierta,) = listar_abiertos(db, "compra_agil", NOW).items
+    assert abierta.cierre.isoformat() == "2026-12-12T11:53:00+00:00"
+    assert get_watermark(db, "compra_agil") == "2026-12-11T08:00:00"
+
+
+def _cli_con_relectura(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, relectura: MagicMock
+) -> tuple[MagicMock, Path]:
+    """CLI con la relectura simulada y el aviso de producción."""
+    import mapache.__main__ as cli
+
+    _stub_cli(monkeypatch, tmp_path)
+    monkeypatch.setattr(cli, "load_config", MagicMock(return_value=_cfg(["compra"])))
+    telegram = MagicMock()
+    monkeypatch.setattr(cli, "TelegramNotifier", MagicMock(return_value=telegram))
+    monkeypatch.setattr(cli, "releer_abiertas", relectura)
+    monkeypatch.setattr(
+        cli,
+        "notificar_compra_agil",
+        partial(notificar_compra_agil, now_fn=lambda: NOW, sleep_fn=lambda _: None),
+    )
+    return telegram, tmp_path / "s.db"
+
+
+@pytest.mark.parametrize("ya_avisada, mensajes", [(False, 1), (True, 0)])
+def test_cli_avisa_el_segundo_llamado_solo_si_no_se_aviso(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ya_avisada: bool,
+    mensajes: int,
+) -> None:
+    import mapache.__main__ as cli
+
+    relectura = MagicMock(return_value=parse_compra_agil(SEGUNDO_LLAMADO))
+    telegram, db_path = _cli_con_relectura(monkeypatch, tmp_path, relectura)
+    detalle = MagicMock()
+    monkeypatch.setattr(cli, "fetch_detalle", detalle)
+    conn = open_db(db_path)
+    _cerrada_en_primer_llamado(conn)
+    if ya_avisada:
+        mark_sent(conn, "2961-1102-COT26", NOW)
+    conn.close()
+
+    assert cli.main(["--db", str(db_path)]) == 0
+    assert cli.main(["--db", str(db_path)]) == 0  # la segunda nunca repite
+    assert telegram.send.call_count == mensajes
+    assert not detalle.called  # recién leída: no gasta consultas de detalle
+
+
+def test_cli_fallo_de_la_relectura_no_rompe_la_corrida(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import mapache.__main__ as cli
+
+    relectura = MagicMock(side_effect=CompraAgilError("API caída"))
+    _, db_path = _cli_con_relectura(monkeypatch, tmp_path, relectura)
+    nueva = _ca("1-1-COT26", "2026-12-11 15:00")
+    monkeypatch.setattr(cli, "sync_compra_agil", MagicMock(return_value=[nueva]))
+    monkeypatch.setattr(cli, "fetch_detalle", lambda _t, codigo: _detalle(codigo))
+    conn = open_db(db_path)
+    set_watermark(conn, "compra_agil", "2026-12-11T08:00:00", now=NOW)
+    conn.close()
+
+    assert cli.main(["--db", str(db_path)]) == 0
+    assert "API caída" in caplog.text
+    conn = open_db(db_path)
+    assert get_watermark(conn, "compra_agil") == "2026-12-11T15:00:00"
+    conn.close()
+
+
+def test_cli_primera_carga_no_relee(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mapache.__main__ as cli
+
+    relectura = MagicMock(return_value=[])
+    _, db_path = _cli_con_relectura(monkeypatch, tmp_path, relectura)
+    assert cli.main(["--db", str(db_path)]) == 0
+    assert not relectura.called
 
 
 # ---------------------------------------------------------------------------
