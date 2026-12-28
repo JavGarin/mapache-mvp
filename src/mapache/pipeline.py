@@ -36,6 +36,7 @@ from mapache.compra_agil import (
     CompraAgilDetalle,
     CompraAgilError,
     FetchResult,
+    fetch_publicadas,
     fetch_publicadas_desde,
 )
 from mapache.config import AppConfig
@@ -208,6 +209,8 @@ def run_pipeline(
 FUENTE_CA = "compra_agil"
 CA_HORAS_INICIALES = 48  # primera carga: publicadas en las últimas N horas
 CA_MAX_PAGINAS = 200  # 50 por página; ~3.100 publicaciones/día → holgura amplia
+CA_HORAS_RELECTURA = 24  # duración mínima observada del primer llamado
+CA_MAX_PAGINAS_RELECTURA = 100  # ~70 en el peor día medido (diciembre de 2026)
 
 
 def sync_compra_agil(
@@ -266,6 +269,33 @@ def confirmar_compra_agil(
         # "YYYY-MM-DD HH:MM" ordena lexicográficamente igual que cronológicamente
         marca = max(publicadas).replace(" ", "T") + ":00"
         set_watermark(conn, FUENTE_CA, marca, now_fn())
+
+
+def releer_abiertas(
+    conn: Conn,
+    ticket: str,
+    now_fn: Callable[[], str] = _utc_now_iso,
+    fetch_fn: Callable[..., list[CompraAgil]] = fetch_publicadas,
+) -> list[CompraAgil]:
+    """Relee las Compras Ágiles abiertas de hace más de 24 h y actualiza su cierre.
+
+    En segundo llamado la API extiende el cierre pero conserva la fecha de
+    publicación, así que ``sync_compra_agil`` no vuelve a verlas. No usa ni mueve
+    la marca de agua.
+
+    Returns:
+        Las Compras Ágiles leídas y guardadas.
+    """
+    ahora_cl = datetime.fromisoformat(now_fn()).astimezone(TZ_SANTIAGO)
+    hasta = ahora_cl - timedelta(hours=CA_HORAS_RELECTURA)
+    items = fetch_fn(
+        ticket,
+        max_pages=CA_MAX_PAGINAS_RELECTURA,
+        hasta=hasta.strftime("%Y-%m-%dT%H:%M:00"),
+    )
+    upsert_compras_agiles(conn, items, now=now_fn())
+    logger.info("Compra Ágil: %d abiertas releídas.", len(items))
+    return items
 
 
 def _verificar_por_detalle(

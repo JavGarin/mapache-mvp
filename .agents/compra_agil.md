@@ -26,7 +26,7 @@ Parámetros confirmados en sondeo real (Tarea A0):
 * `ordenar_por`: Criterio de ordenamiento. **Confirmado**: `FechaPublicacion` (entrega las cotizaciones más recientes al inicio).
 * `q`: Búsqueda de texto/palabra clave. **Descartado como filtro principal** por latencia: produce `ReadTimeout` (>15 s) en servidores de Mercado Público.
 * `publicado_desde` / `publicado_hasta`: Filtro temporal ISO 8601 (ej. `2026-11-04T14:00:00Z`).
-  * *Zona horaria del parámetro*: **Confirmado en UTC**. Al solicitar ventana `14:00:00Z` a `16:00:00Z`, la API devolvió ítems con `fecha_publicacion` hasta `15:59`. Tanto el parámetro de entrada con `Z` como el campo devuelto `fecha_publicacion` operan en la misma escala temporal (**UTC sin marcador** en la respuesta).
+  * *Zona horaria del parámetro*: **hora de Chile**, igual que `fecha_publicacion` (ver sección 5). Se envía sin `Z`.
   * *Tasa medida*: 854 cotizaciones en 2 horas hábiles (~427 por hora). En 1 día completo: ~4.340 cotizaciones.
 * `cierre_desde` / `cierre_hasta`: Por probar (no confirmado).
 * `region`: Por probar (código entero).
@@ -63,8 +63,8 @@ Campos reales confirmados:
   * `estado_convocatoria` (int): ej. `1`
   * `descripcion` (string): ej. `"Primer llamado"`
 * `fechas` (object):
-  * `fecha_publicacion` (string): ej. `"2026-10-29 19:56"` (formato `YYYY-MM-DD HH:MM`, zona **UTC** sin marcador — ver T9d)
-  * `fecha_cierre` (string): ej. `"2026-11-03 11:00"` (formato `YYYY-MM-DD HH:MM`, zona **UTC** sin marcador — ver T9d)
+  * `fecha_publicacion` (string): ej. `"2026-10-29 19:56"` (formato `YYYY-MM-DD HH:MM`, **hora de Chile** sin marcador — ver sección 5)
+  * `fecha_cierre` (string): ej. `"2026-11-03 11:00"` (formato `YYYY-MM-DD HH:MM`, **hora de Chile** sin marcador — ver sección 5)
   * `fecha_ultimo_cambio` (string): ej. `"2026-10-29T20:00:00.757Z"`
   * `fecha_cierre_primer_llamado` (string): ej. `"2026-11-03T11:00:00Z"`
   * `fecha_cierre_segundo_llamado` (string|null): ej. `"2026-11-08T02:03:25.183Z"`
@@ -89,16 +89,18 @@ Campos reales confirmados:
 * El monto está en `presupuesto.monto_disponible_clp` (en el listado: `montos`).
 * Agrega `descripcion`, `productos_solicitados` y `entrega` (dirección, plazo en días).
 
-## 5. Zona Horaria de `fecha_cierre` (T9d / Verificación)
+## 5. Zona horaria: hora de Chile
+`fecha_publicacion`, `fecha_cierre` y los filtros `publicado_*` van en **hora de Chile sin
+marcador** (cotejado con la ficha pública; el 2026-12-28 a las 18:20 de Chile la API entregaba
+publicaciones de las 18:19). La `Z` de `fecha_cierre_primer_llamado`,
+`fecha_cierre_segundo_llamado` y `fecha_ultimo_cambio` es engañosa: también es hora de Chile.
+`parse_fecha_cierre` convierte a UTC para guardar.
 
-**Deducción y Verificación**:
-- En el fixture, registro `2074-55-COT26`:
-  - `fechas.fecha_cierre`: `"2026-11-03 11:00"` (sin TZ)
-  - `fechas.fecha_cierre_primer_llamado`: `"2026-11-03T11:00:00Z"` (UTC explícito)
-- **Verificado por el usuario**: Cotejado directamente contra una ficha real en el portal web de Mercado Público. La hora visible en el portal coincide exactamente con la conversión a hora de Chile (`America/Santiago`), ratificando que `fecha_cierre` se almacena como **UTC sin marcador**.
-
-**Conversión**: parsear como `datetime` con `tzinfo=UTC`, luego `.astimezone(ZoneInfo("America/Santiago"))` para display.
-Chile en horario de verano (octubre/noviembre): UTC-3, en horario de invierno: UTC-4. La biblioteca `zoneinfo` gestiona esto automáticamente. La conversión actual en `web.py` y `compra_agil.py` es correcta y definitiva.
+## Segundo llamado (medido el 2026-12-28)
+- Viene en el mismo listado con `estado=publicada` y `convocatoria.estado_convocatoria: 2`.
+- `fecha_cierre` pasa a ser el cierre del segundo llamado; `fecha_publicacion` **no cambia**.
+  Por eso una ingesta por fecha de publicación no lo ve: lo resuelve `releer_abiertas`.
+- En primer llamado, `fecha_cierre_segundo_llamado` ya trae una fecha tentativa: no usarla.
 
 ## 6. Diferencias clave con Licitaciones v1
 1. **Ruta y Wrapper**: Los ítems están en `payload.items` (en v1 estaban en `Listado`).

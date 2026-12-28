@@ -37,9 +37,9 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   que quien entra con Google sin invitación no quede en `auth.users`.
 - [ ] **Presupuesto de Supabase** (`guardrails.md`): medir egress y arranques en frío de
   Vercel en el piloto; purgar ítems cerrados antes de 250 MB.
-- [ ] **Compra Ágil en segundo llamado** (sin aprobar: suma llamadas a la API): la ingesta
-  solo lee lo recién publicado, así que no ve el cierre extendido y da por cerradas
-  compras abiertas. El 2026-12-27 el buscador oficial mostraba 1.847 y la base 1.526.
+- [x] **Compra Ágil en segundo llamado** (aprobado por el usuario, 2026-12-28; sirve a F6):
+  cada corrida relee las abiertas de hace más de 24 h (`releer_abiertas`). Decisiones:
+  Telegram no repite lo ya avisado y la web no lleva etiqueta "Segundo llamado" por ahora.
 - [x] **Detalles vistos en la prueba del 2026-12-27** (#24): el enlace al buscador oficial
   tenía fechas fijas y el filtro de texto distinguía tildes.
 - [x] **Rubros de los 2 primeros invitados** (pedido del usuario, 2026-12-27; sirve a F6):
