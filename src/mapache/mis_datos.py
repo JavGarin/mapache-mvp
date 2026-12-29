@@ -6,6 +6,7 @@ La persona sale siempre de la sesión, nunca de un parámetro. Sin login no exis
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import Annotated, Any, Literal
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from mapache.auth import Identidad
 from mapache.cuentas import (
+    chat_conectado,
     eliminar_cuenta,
     guardar_intereses,
     guardar_opinion,
@@ -21,6 +23,7 @@ from mapache.cuentas import (
     listar_opiniones,
     registrar_evento,
 )
+from mapache.intereses import Intereses
 from mapache.login import abrir_base, ahora_iso, exigir_usuario, olvidar_sesiones
 
 logger = logging.getLogger(__name__)
@@ -30,22 +33,6 @@ PAUSA_BUSQUEDA = 1800  # cada clic busca: se anota una búsqueda cada 30 min
 
 # usuario → instante monotónico de la última búsqueda anotada
 _ULTIMA_BUSQUEDA: dict[str, float] = {}
-
-Texto = Annotated[str, Field(max_length=80)]
-Lista = Annotated[list[Texto], Field(max_length=50)]
-
-
-class Intereses(BaseModel):
-    """Lo que el usuario quiere ver. El monto vale solo para Compra Ágil.
-
-    ``regiones`` se guarda, pero filtra el navegador: cambiarla no consulta nada.
-    """
-
-    rubros: Lista = []
-    incluir: Lista = []
-    excluir: Lista = []
-    regiones: Lista = []
-    monto_min: int = Field(default=0, ge=0)
 
 
 class InteresesCuenta(Intereses):
@@ -76,6 +63,13 @@ def exigir_cuenta(
     return quien
 
 
+def nombre_bot() -> str:
+    """Nombre público del bot, sin arroba; vacío si falta alguna variable."""
+    if not os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip():
+        return ""
+    return os.environ.get("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
+
+
 Cuenta = Annotated[Identidad, Depends(exigir_cuenta)]
 
 
@@ -103,10 +97,14 @@ def anotar_busqueda(quien: Identidad | None, tareas: BackgroundTasks) -> None:
 def mis_datos(quien: Cuenta) -> dict[str, Any]:
     """Intereses (``None`` si aún no los define) y opiniones de la persona."""
     with abrir_base() as conn:
-        return {
+        datos: dict[str, Any] = {
             "intereses": leer_intereses(conn, quien.usuario_id),
             "opiniones": listar_opiniones(conn, quien.usuario_id),
         }
+        if nombre_bot():
+            conectado = chat_conectado(conn, quien.usuario_id)
+            datos["telegram"] = {"conectado": conectado}
+        return datos
 
 
 @router.put("/intereses")

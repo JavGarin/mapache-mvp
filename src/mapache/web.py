@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 
 from mapache.auth import Identidad, leer_auth_config
 from mapache.config import AppConfig, ConfigError, load_config, load_dotenv
+from mapache.intereses import Intereses, filtros
 from mapache.login import (
     config_login,
     exigir_usuario,
@@ -33,8 +34,7 @@ from mapache.login import (
     pagina_login,
 )
 from mapache.login import router as login_router
-from mapache.matcher import coincidencia, normalize
-from mapache.mis_datos import Intereses, anotar_busqueda
+from mapache.mis_datos import anotar_busqueda, nombre_bot
 from mapache.mis_datos import router as mis_datos_router
 from mapache.store import (
     Catalogo,
@@ -43,6 +43,7 @@ from mapache.store import (
     listar_abiertos,
     marca_ingesta,
 )
+from mapache.telegram import router as telegram_router
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,7 @@ app = FastAPI(
 )
 app.include_router(login_router)
 app.include_router(mis_datos_router)
+app.include_router(telegram_router)
 
 # Montar assets si la carpeta existe
 ASSETS_DIR = Path(__file__).parent.parent.parent / "assets"
@@ -652,10 +654,28 @@ _HTML_PIE = """\
           Atacama Dev<span class="sr-only"> (se abre en otra pestaña)</span></a></p>
     </div></footer>"""
 
+_HTML_TELEGRAM = """\
+<div>
+          <h3 class="etiqueta">Avisos por Telegram</h3>
+          <p id="tgEstado" class="muted" role="status"></p>
+          <div class="fila">
+            <button type="button" id="tgConectar" class="btn-sec" hidden
+                    onclick="conectarTelegram()">Conectar Telegram</button>
+            <a id="tgAbrir" class="btn-primary" target="_blank" rel="noopener"
+               hidden>Abrir Telegram<span class="sr-only"> (se abre en otra
+               pestaña)</span></a>
+            <button type="button" id="tgDesconectar" class="btn-sec" hidden
+                    onclick="desconectarTelegram()">Desconectar</button>
+          </div>
+        </div>"""
+
 _HTML_MI_CUENTA = """\
 <details id="miCuenta" class="panel" hidden>
       <summary>
-        <h2>Mi cuenta</h2>
+        <div>
+          <h2>Mi cuenta</h2>
+          <span id="cuentaResumen" class="muted"></span>
+        </div>
         <span class="btn-sec al-abrir">Ver</span>
         <span class="btn-sec al-cerrar">Cerrar</span>
       </summary>
@@ -669,8 +689,10 @@ _HTML_MI_CUENTA = """\
                    autocomplete="organization">
           </div>
         </div>
-        <p class="muted">Guardamos tu correo, tus intereses y opiniones, y cuándo
-          entras, buscas o abres una ficha, para evaluar el piloto.</p>
+        {telegram}
+        <p class="muted">Guardamos tu correo, tus intereses y opiniones, tu chat de
+          Telegram si lo conectas, y cuándo entras, buscas o abres una ficha, para
+          evaluar el piloto.</p>
         <div class="pie">
           <p class="muted">Eliminar la cuenta borra todo y no se puede deshacer.</p>
           <button type="button" id="eliminarBtn" class="btn-sec"
@@ -686,6 +708,7 @@ _HTML_SCRIPT = """\
     var GUIA = 'Elige un rubro o palabra';
     var cuentaLista = !CUENTA;
     var opiniones = {};
+    var tgConectado = false;
     var porGuardar = false;
     var esperaGuardar = null;
     var colaGuardar = Promise.resolve();
@@ -746,6 +769,60 @@ _HTML_SCRIPT = """\
       };
       $('miCuenta').hidden = false;
       pintarIntereses();
+      if (datos.telegram && $('tgEstado')) {
+        pintarTelegram(datos.telegram.conectado);
+        // Al volver de Telegram, muestra si quedó conectado.
+        document.addEventListener('visibilitychange', revisarTelegram);
+      }
+    }
+
+    function pintarTelegram(conectado) {
+      tgConectado = conectado;
+      $('tgConectar').hidden = conectado;
+      $('tgAbrir').hidden = true;
+      $('tgDesconectar').hidden = !conectado;
+      $('cuentaResumen').textContent = 'Avisos por Telegram: ' +
+        (conectado ? 'activados' : 'desactivados');
+      $('tgEstado').textContent = !conectado
+        ? 'Recibe lo nuevo que coincide con tus intereses, dos veces al día como ' +
+          'máximo.'
+        : hayIntereses()
+          ? 'Conectado. Te avisaremos cuando entre algo nuevo para tus intereses.'
+          : 'Conectado. Elige un rubro o palabra en "Mis intereses" para recibir ' +
+            'avisos.';
+    }
+
+    async function conectarTelegram() {
+      $('tgConectar').disabled = true;
+      try {
+        // Enlace y no ventana: tras una espera, el celular bloquea las ventanas.
+        $('tgAbrir').href = (await pedir('/api/telegram', {method: 'POST'})).url;
+        $('tgConectar').hidden = true;
+        $('tgAbrir').hidden = false;
+        $('tgAbrir').focus();
+        $('tgEstado').textContent = 'Abre Telegram y toca "Iniciar". El enlace ' +
+          'vence en 15 minutos.';
+      } catch(err) {
+        $('tgEstado').textContent = err.message;
+      }
+      $('tgConectar').disabled = false;
+    }
+
+    async function revisarTelegram() {
+      if (document.hidden || $('tgAbrir').hidden) return;
+      try {
+        if ((await pedir('/api/telegram')).conectado) pintarTelegram(true);
+      } catch(err) {}  // se revisa de nuevo al volver a la página
+    }
+
+    async function desconectarTelegram() {
+      try {
+        await pedir('/api/telegram', {method: 'DELETE'});
+        pintarTelegram(false);
+        $('tgConectar').focus();
+      } catch(err) {
+        $('tgEstado').textContent = err.message;
+      }
     }
 
     function borrarLocal() {  // otra persona podría usar este navegador
@@ -780,6 +857,7 @@ _HTML_SCRIPT = """\
     }
 
     function guardarCambio() {
+      if (tgConectado) pintarTelegram(true);  // el texto depende de los intereses
       if (CUENTA) guardarPronto();
       else try { localStorage.setItem(CLAVE, JSON.stringify(intereses)); } catch(e) {}
       renderResumen();
@@ -1384,6 +1462,7 @@ def index(request: Request, aviso: str | None = None) -> HTMLResponse:
         .replace("{pie}", _HTML_PIE)
         .replace("{style}", _HTML_STYLE)
         .replace("{mi_cuenta}", _HTML_MI_CUENTA if usuario else "")
+        .replace("{telegram}", _HTML_TELEGRAM if nombre_bot() else "")
         .replace("{con_cuenta}", "true" if usuario else "false")
         .replace("{cuenta}", cuenta)
         .replace("{correo}", escape(usuario.correo) if usuario else "")
@@ -1473,21 +1552,6 @@ def _leer_catalogos() -> dict[str, Catalogo]:
         ) from None
 
 
-def _coincide(
-    intereses: Intereses, listas: list[tuple[list[str], list[str]]]
-) -> Callable[[ItemGuardado], str | None]:
-    """Frase que hace coincidir el nombre: de algún rubro o propia, sin excluidas.
-
-    Cada rubro aplica sus propias exclusiones; las del usuario valen para todo.
-    """
-    excluir = [p for p in intereses.excluir if normalize(p)]
-    incluir = [p for p in intereses.incluir if normalize(p)]
-    grupos = [(inc, exc + excluir) for inc, exc in [*listas, (incluir, [])]]
-    return lambda it: next(
-        (f for inc, exc in grupos if (f := coincidencia(it.nombre, inc, exc))), None
-    )
-
-
 @app.get("/api/opciones", dependencies=[Depends(exigir_usuario)])
 def opciones() -> dict[str, list[str]]:
     """Rubros sugeridos y regiones presentes en lo abierto."""
@@ -1513,24 +1577,12 @@ def search(
     datos = _leer_catalogos()
     if intereses is None:
         intereses = Intereses(rubros=[cfg.perfiles[0].nombre])
-    # Un rubro guardado en el navegador que ya no existe se ignora.
-    rubros = [p for p in cfg.perfiles if p.nombre in intereses.rubros]
-    en_licitaciones = _coincide(intereses, [(p.include, p.exclude) for p in rubros])
-    en_compra_agil = _coincide(
-        intereses, [(p.ca_include, p.ca_exclude) for p in rubros]
-    )
-
-    def compra_agil_de_interes(it: ItemGuardado) -> str | None:
-        # Sin monto informado se conserva: mejor mostrar que perder.
-        if it.monto_clp is not None and it.monto_clp < intereses.monto_min:
-            return None
-        return en_compra_agil(it)
-
+    coincide = filtros(cfg, intereses)
     now_dt = _ahora()
     return {
-        "licitaciones": _resultado(datos["licitacion"], en_licitaciones, now_dt),
+        "licitaciones": _resultado(datos["licitacion"], coincide["licitacion"], now_dt),
         "compra_agil": {
-            **_resultado(datos["compra_agil"], compra_agil_de_interes, now_dt),
+            **_resultado(datos["compra_agil"], coincide["compra_agil"], now_dt),
             "search_url": cfg.compra_agil.search_url,
         },
         "proxima_revision": proxima_revision(now_dt),

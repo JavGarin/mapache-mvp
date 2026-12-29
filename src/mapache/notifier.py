@@ -49,6 +49,15 @@ class NotifierError(Exception):
     """Error al enviar una notificación."""
 
 
+class ChatBloqueado(NotifierError):
+    """La persona bloqueó el bot o ya no existe: no sirve reintentar."""
+
+
+def _error(codigo: object, texto: str) -> NotifierError:
+    """Error según el código de Telegram: 403 es un chat que no admite mensajes."""
+    return (ChatBloqueado if codigo == 403 else NotifierError)(texto)
+
+
 @runtime_checkable
 class Notifier(Protocol):
     """Interfaz común para el envío de notificaciones."""
@@ -196,14 +205,14 @@ class TelegramNotifier:
                     f"Telegram HTTP {response.status_code}: {sanitized_text}".strip()
                 )
 
-            raise NotifierError(error_detail)
+            raise _error(response.status_code, error_detail)
 
         try:
             data = response.json()
             if isinstance(data, dict) and not data.get("ok", False):
                 err_code = data.get("error_code", "desconocido")
                 desc = data.get("description", "Error sin descripción")
-                raise NotifierError(f"Telegram API error {err_code}: {desc}")
+                raise _error(err_code, f"Telegram API error {err_code}: {desc}")
         except ValueError as exc:
             raise NotifierError("Respuesta de Telegram no es JSON válido") from exc
 

@@ -55,9 +55,10 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [x] **Revisión UX/UI y crédito de Atacama Dev en el pie** (pedido del usuario, 2026-12-28;
   sirve a F6). Por decidir con lo que digan los invitados: mostrar "Más adelante" por
   partes (Construcción pasa de 600 tarjetas) y enlaces más visibles en tema claro.
-- [ ] **F5 Avisos por usuario** (después del lanzamiento): plan presentado el 2026-12-27, sin
-  aprobar. Telegram, un mensaje por persona y corrida, marca "avisado hasta" por usuario.
-  Esperar aprobación antes de programar.
+- [ ] **F5 Avisos por usuario** (aprobado por el usuario, 2026-12-29): código listo; un
+  mensaje por persona y corrida, marca "avisado hasta" por usuario. Falta, en este orden:
+  aplicar la migración, variables en Vercel, fusionar, `scripts.conectar_bot` y una prueba
+  real con el usuario.
 - [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas. La app de Google
   está en prueba: cada invitado se agrega también como usuario de prueba en Google Cloud.
   Antes de llegar a 10, pasarla a producción.

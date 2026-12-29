@@ -17,6 +17,24 @@ cron 12 h (11:17, 23:17 UTC) → `GET licitaciones.json?estado=activas&ticket=$M
 Si falla cualquier paso del workflow, un último paso (`curl`, sin Python) avisa a Telegram
 con el enlace a la ejecución. Un fallo solo de Compra Ágil (API) queda como advertencia.
 
+## Avisos por usuario (F5)
+Paso propio de `run.yml` tras el aviso del dueño (`python -m mapache.avisos`); no corre con
+seed ni llama a la API.
+- **Conectar**: en "Mi cuenta", un enlace a `t.me` con un código de un solo uso (15 min; en
+  la base, solo su hash). Al tocar "Iniciar", Telegram llama a `POST /telegram/webhook`
+  (clave en la cabecera; 403 sin ella) y el chat queda unido a la persona. Solo chats
+  privados. Sin `TELEGRAM_BOT_USERNAME` y `TELEGRAM_WEBHOOK_SECRET` no se ofrece.
+- **Qué recibe**: lo abierto que entró después de su marca `avisado_hasta` (parte al
+  conectarse; nunca más de 48 h atrás) y coincide con sus intereses, con el mismo filtro que
+  la web (`intereses.filtros`). Con regiones elegidas, lo que no tiene región no se avisa.
+- **Mensaje**: uno por persona y corrida, máximo 3.800 caracteres. Si no caben todas, van las
+  de cierre más próximo y "y N más en Mapache". Sin novedades no se envía.
+- La marca avanza aunque no haya coincidencias: cambiar los intereses no trae lo anterior.
+- Si un envío falla, sigue con los demás y se reintenta en la corrida siguiente. El paso falla
+  solo si no se pudo avisar a nadie. Si la persona bloqueó el bot (403), queda desconectada.
+- Desconectar o eliminar la cuenta borra el chat. Sin invitación vigente no se avisa.
+- No se confirma por detalle que una Compra Ágil siga abierta (gastaría API).
+
 ## Flujo Web Local (Manual)
 `POST /api/search` lee la tabla `items` (Supabase con `DATABASE_URL`; si no, `state.db`).
 Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
@@ -51,7 +69,7 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 - **Opinión**: "Me sirve" / "No me sirve" en cada resultado; repetir la quita. No oculta nada.
 - **Uso** (`eventos`): entradas, búsquedas (una cada 30 min) y fichas abiertas. Nunca qué se
   buscó. Si falla el registro, la web sigue funcionando.
-- **Eliminar cuenta**: borra intereses, opiniones, eventos, sesiones, invitación y el usuario
+- **Eliminar cuenta**: borra intereses, opiniones, eventos, chat de Telegram, sesiones, invitación y el usuario
   de Supabase Auth. Para volver hace falta otra invitación.
 - `MAPACHE_URL` debe ser `https://`, salvo en el propio equipo.
 - **Web publicada** (`MAPACHE_URL` con `https://`): `python -m mapache.web` escucha en la red
@@ -68,7 +86,7 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 ## Parámetros de Configuración (`config.yaml`)
 - `max_per_run`: 0 = sin límite para Telegram.
 - `include` / `exclude`: listas de matching para licitaciones clásicas.
-- `nombre_perfil`: nombre del perfil principal, formado por las listas raíz y `compra_agil`. Es el único que avisa por Telegram.
+- `nombre_perfil`: nombre del perfil principal, formado por las listas raíz y `compra_agil`. Es el del aviso del dueño.
 - `perfiles`: rubros sugeridos en "Mis intereses", además del principal (`nombre`, `include`, `exclude` y `compra_agil.include`/`exclude` opcionales; si faltan, usan las mismas listas). Nombre vacío o repetido, o `include` vacío: `ConfigError`.
 - `compra_agil`:
   - `search_url`: URL al buscador oficial de Compra Ágil, sin fechas: por defecto muestra

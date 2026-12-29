@@ -13,7 +13,8 @@ Tablas (en Postgres las crea ``supabase/migrations``; en SQLite, ``open_db``):
 - ``sync_state(source, watermark, updated_at)``: marca de agua por fuente.
 - ``invitados``, ``sesiones`` e ``intentos_codigo``: acceso a la web (ver
   ``cuentas``).
-- ``intereses``, ``opiniones`` y ``eventos``: datos de cada persona (``cuentas``).
+- ``intereses``, ``opiniones``, ``eventos`` y ``avisos_telegram``: datos de cada
+  persona (``cuentas``).
 """
 
 from __future__ import annotations
@@ -92,6 +93,14 @@ _SQLITE_DDL = (
         id           INTEGER PRIMARY KEY,
         correo_hash  TEXT NOT NULL,
         probado_at   TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS avisos_telegram (
+        usuario_id       TEXT PRIMARY KEY,
+        correo           TEXT NOT NULL,
+        codigo_hash      TEXT UNIQUE,
+        codigo_vence_at  TEXT,
+        chat_id          TEXT,
+        avisado_hasta    TEXT
     )""",
 )
 
@@ -308,6 +317,7 @@ class ItemGuardado:
     datos: str = ""  # "organismo · región · $monto"; vacío si no hay
     region: str | None = None
     monto_clp: int | None = None
+    visto: datetime | None = None  # primera ingesta; solo al pedir ``desde``
 
 
 @dataclass(frozen=True)
@@ -331,7 +341,9 @@ def marca_ingesta(conn: Conn) -> tuple[tuple[str, str], ...]:
     return tuple(sorted((source, str(ultimo)) for source, ultimo in rows))
 
 
-def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
+def listar_abiertos(
+    conn: Conn, source: str, now: str, desde: str | None = None
+) -> Catalogo:
     """Devuelve los ítems sin cerrar de ``source``, por cierre (sin fecha al final).
 
     Licitaciones: solo las del último listado, porque la API v1 entrega todas las
@@ -340,18 +352,23 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
 
     Args:
         now: Instante actual en ISO UTC.
+        desde: Solo lo que entró a la base después de este instante, en ISO UTC.
     """
     (ultimo,) = conn.execute(
         _sql(conn, "SELECT MAX(last_seen_at) FROM items WHERE source = ?"), (source,)
     ).fetchone()
     query = (
-        "SELECT code, nombre, cierre, organismo, region, monto_clp FROM items "
+        "SELECT code, nombre, cierre, organismo, region, monto_clp, "
+        f"{'first_seen_at' if desde else 'NULL'} FROM items "
         "WHERE source = ? AND (cierre IS NULL OR cierre > ?)"
     )
     params = [source, now]
     if source == "licitacion":
         query += " AND last_seen_at = ?"
         params.append(ultimo)
+    if desde:
+        query += " AND first_seen_at > ?"
+        params.append(desde)
     query += " ORDER BY cierre IS NULL, cierre, code"
     enlace = BASE_DETAIL_URL.__add__ if source == "licitacion" else ficha_url
     rows = conn.execute(_sql(conn, query), tuple(params)).fetchall()
@@ -365,8 +382,9 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
                 linea_datos(organismo, region, monto),
                 region,
                 monto,
+                _a_datetime(visto),
             )
-            for code, nombre, cierre, organismo, region, monto in rows
+            for code, nombre, cierre, organismo, region, monto, visto in rows
         ],
         actualizado=_a_datetime(ultimo),
     )

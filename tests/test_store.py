@@ -284,7 +284,7 @@ def test_migracion_postgres_cubre_tablas_y_rls() -> None:
     sql = "\n".join(m.read_text(encoding="utf-8") for m in migs).lower()
     tablas = (
         "sent items sync_state invitados sesiones intereses opiniones eventos "
-        "intentos_codigo"
+        "intentos_codigo avisos_telegram"
     )
     for table in tablas.split():
         assert f"create table if not exists public.{table}" in sql
