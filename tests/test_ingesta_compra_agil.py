@@ -186,6 +186,7 @@ def _stub_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MagicMock:
     monkeypatch.setattr(cli, "sync_compra_agil", sync)
     monkeypatch.setattr(cli, "notificar_compra_agil", MagicMock(return_value=0))
     monkeypatch.setattr(cli, "releer_abiertas", MagicMock(return_value=[]))
+    monkeypatch.setattr(cli, "consultar_regiones", MagicMock())
     return sync
 
 
@@ -485,6 +486,21 @@ def test_releer_reabre_la_compra_en_segundo_llamado(db: sqlite3.Connection) -> N
     (abierta,) = listar_abiertos(db, "compra_agil", NOW).items
     assert abierta.cierre.isoformat() == "2026-12-12T11:53:00+00:00"
     assert get_watermark(db, "compra_agil") == "2026-12-11T08:00:00"
+
+
+def test_cli_consulta_regiones_solo_en_corridas_reales(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mapache.__main__ as cli
+
+    _stub_cli(monkeypatch, tmp_path)
+    db = ["--db", str(tmp_path / "s.db")]
+    fixture = Path(__file__).parent / "fixtures" / "licitaciones_sample.json"
+    for extra in (["--seed"], ["--dry-run"], ["--fixture", str(fixture)]):
+        assert cli.main([*extra, *db]) == 0
+    assert not cli.consultar_regiones.called  # type: ignore[attr-defined]
+    assert cli.main(db) == 0
+    assert cli.consultar_regiones.call_count == 1  # type: ignore[attr-defined]
 
 
 def _cli_con_relectura(

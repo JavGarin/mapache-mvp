@@ -366,8 +366,6 @@ _HTML_STYLE = """
       font-weight: 600; color: var(--text-muted);
     }
     #region { margin-bottom: 12px; }
-    #sinRegionFila { margin: 0 0 12px; }
-    #sinRegionFila[hidden] { display: none; }
     .filtro { display: grid; gap: 6px; margin-bottom: 12px; }
     .error-box {
       display: none; background: var(--error-bg); color: var(--error-text);
@@ -606,12 +604,8 @@ _HTML_BODY = """\
           <div id="regiones" class="opciones"></div>
         </fieldset>
         <p class="muted">Es la región de quien compra; la obra o el servicio puede
-          estar en otra.</p>
+          estar en otra. Lo que no informa región se muestra al final.</p>
       </details>
-      <div id="sinRegionFila" class="opciones" hidden>
-        <label><input type="checkbox" id="sinRegion" onchange="pintarRegion()">
-          <span id="sinRegionTexto"></span></label>
-      </div>
       <div class="tabs" role="group" aria-label="Fuente">
         <button type="button" class="tab-btn" id="tabLic" aria-pressed="true"
                 onclick="switchTab('lic')">Licitaciones
@@ -885,7 +879,6 @@ _HTML_SCRIPT = """\
         else el.value = '';
       });
       $('filterInput').value = '';
-      $('sinRegion').checked = false;
       document.querySelectorAll('#regiones input').forEach(function(el) {
         el.checked = false;
       });
@@ -1177,9 +1170,12 @@ _HTML_SCRIPT = """\
       var elegidas = intereses.regiones;
       if (!elegidas.length) return items;
       return items.filter(function(it) {
-        return it.region ? elegidas.indexOf(it.region) >= 0 : $('sinRegion').checked;
+        return !it.region || elegidas.indexOf(it.region) >= 0;
       });
     }
+
+    // Sin dato de regi\u00f3n y con una elegida: va al final, en su propio grupo.
+    function esAparte(it) { return !it.region && intereses.regiones.length > 0; }
 
     function pintarRegion() {
       var elegidas = intereses.regiones;
@@ -1190,13 +1186,17 @@ _HTML_SCRIPT = """\
       }).join(', ') || 'Todas';
       $('badgeLic').textContent = lic;
       $('badgeCA').textContent = ca;
-      $('conteo').textContent = lic + ' de ' + totales.lic + ' licitaciones y ' +
-        ca + ' de ' + totales.ca + ' Compras \u00c1giles coinciden con tus intereses' +
-        (elegidas.length ? ' en la regi\u00f3n elegida.' : '.');
+      var licAparte = deRegion(rawLic).filter(esAparte).length;
+      var caAparte = deRegion(rawCA).filter(esAparte).length;
+      var aparte = licAparte + caAparte;
+      $('conteo').textContent = (lic - licAparte) + ' de ' + totales.lic +
+        ' licitaciones y ' + (ca - caAparte) + ' de ' + totales.ca +
+        ' Compras \u00c1giles coinciden con tus intereses' +
+        (elegidas.length ? ' en la regi\u00f3n elegida' : '') +
+        (aparte ? ', y ' + aparte + ' m\u00e1s sin regi\u00f3n informada.' : '.');
       pintarVer(lic + ca ? 'Ver ' + (lic + ca) +
         (lic + ca === 1 ? ' resultado' : ' resultados')
         : 'Sin resultados. Ver opciones');
-      pintarSinRegion();
       filterList();
     }
 
@@ -1232,15 +1232,6 @@ _HTML_SCRIPT = """\
           'Cambiar mis intereses</button>';
     }
 
-    function pintarSinRegion() {
-      var n = (activeTab === 'lic' ? rawLic : rawCA).filter(function(it) {
-        return !it.region;
-      }).length;
-      $('sinRegionFila').hidden = !intereses.regiones.length || !n;
-      $('sinRegionTexto').textContent =
-        'Mostrar tambi\u00e9n ' + n + ' sin regi\u00f3n';
-    }
-
     function switchTab(tab) {
       activeTab = tab;
       ['lic', 'ca'].forEach(function(t) {
@@ -1251,7 +1242,6 @@ _HTML_SCRIPT = """\
       $('filterLabel').textContent = tab === 'ca'
         ? 'Filtrar por título, código, organismo o región'
         : 'Filtrar por título, código o región';
-      pintarSinRegion();
       filterList();
     }
 
@@ -1338,7 +1328,8 @@ _HTML_SCRIPT = """\
     // En el orden de la lista, que ya viene por cierre.
     var GRUPOS = [
       ['hoy', 'Cierran hoy'], ['semana', 'Pr\u00f3ximos 7 d\u00edas'],
-      ['despues', 'M\u00e1s adelante'], ['sin_fecha', 'Sin fecha de cierre']
+      ['despues', 'M\u00e1s adelante'], ['sin_fecha', 'Sin fecha de cierre'],
+      ['sin_region', 'Sin región informada']
     ];
 
     function pintarLista(id, todos, visibles, q, vacio, html) {
@@ -1346,7 +1337,9 @@ _HTML_SCRIPT = """\
         ? visibles.length + ' de ' + todos.length + ' resultados' : '';
       $(id).innerHTML = visibles.length
         ? GRUPOS.map(function(g) {
-            var deGrupo = visibles.filter(function(it) { return it.grupo === g[0]; });
+            var deGrupo = visibles.filter(function(it) {
+              return (esAparte(it) ? 'sin_region' : it.grupo) === g[0];
+            });
             return deGrupo.length ? '<h3 class="grupo">' + g[1] +
               ' <span class="muted">(' + deGrupo.length + ')</span></h3>' +
               '<ul class="list" role="list">' + deGrupo.map(html).join('') + '</ul>'

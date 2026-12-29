@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 HORAS_MAXIMO = 48  # tras una pausa larga, no se avisa todo lo acumulado
 FUENTES = {"licitacion": "Licitaciones", "compra_agil": "Compra Ágil"}
+SIN_REGION = "Sin región informada"
 
 Novedad = tuple[str, ItemGuardado]  # (fuente, ítem)
 
@@ -50,17 +51,29 @@ class Resumen(NamedTuple):
     fallidos: int
 
 
-def armar_mensaje(novedades: list[Novedad], url_web: str) -> str:
-    """Un solo mensaje, por fuente. Si no caben todas, van las que cierran antes."""
+def armar_mensaje(
+    novedades: list[Novedad], url_web: str, por_region: bool = False
+) -> str:
+    """Un solo mensaje, por fuente. Si no caben todas, van las que cierran antes.
+
+    Con ``por_region`` (la persona eligió regiones), lo que no la informa va al final y
+    es lo primero que se corta.
+    """
+
+    def seccion(n: Novedad) -> str:
+        return SIN_REGION if por_region and not n[1].region else FUENTES[n[0]]
+
     sin_fecha = datetime.max.replace(tzinfo=UTC)
-    orden = sorted(novedades, key=lambda n: n[1].cierre or sin_fecha)
+    orden = sorted(
+        novedades, key=lambda n: (seccion(n) == SIN_REGION, n[1].cierre or sin_fecha)
+    )
     total = len(orden)
     titulo = f"Mapache: {total} {'novedad' if total == 1 else 'novedades'} para ti"
 
     def texto(van: list[Novedad]) -> str:
         partes = [titulo]
-        for fuente, nombre in FUENTES.items():
-            avisos = [format_message(it) for f, it in van if f == fuente]
+        for nombre in (*FUENTES.values(), SIN_REGION):
+            avisos = [format_message(n[1]) for n in van if seccion(n) == nombre]
             if avisos:
                 partes += [f"— {nombre} —", *avisos]
         if faltan := total - len(van):
@@ -125,7 +138,9 @@ def avisar_usuarios(
     for quien in suscritas:
         try:
             if novedades := _novedades(cfg, quien, items, now):
-                crear_notifier(quien.chat_id).send(armar_mensaje(novedades, url_web))
+                por_region = bool(quien.filtros.get("regiones"))
+                texto = armar_mensaje(novedades, url_web, por_region)
+                crear_notifier(quien.chat_id).send(texto)
                 enviados += 1
             marcar_avisado(conn, quien, now)
         except ChatBloqueado:

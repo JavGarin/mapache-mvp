@@ -48,8 +48,11 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [x] **Rubros de los 2 primeros invitados** (pedido del usuario, 2026-12-27; sirve a F6):
   "Construcción y obras" y "Alimentación y eventos" ajustados con títulos reales.
 - [x] **Filtro por región en todo rubro** (aprobado por el usuario, 2026-12-27; sirve a F6): sin
-  llamadas nuevas a la API. ~69 % de las licitaciones abiertas queda con región; completar
-  el resto con el detalle v1, solo si los invitados lo echan de menos.
+  llamadas nuevas a la API. ~69 % de las licitaciones abiertas queda con región.
+- [ ] **Completar regiones** (aprobado por el usuario, 2026-12-29; sirve a F5 y F6): detalle
+  v1, ≤ 100 por corrida, y lo sin región siempre visible al final. Código listo, va con F5.
+  Al activarlo, medir cuántas abiertas siguen sin región (969 de 2.987 el 2026-12-29).
+  Sin hash index ni colas: la búsqueda tarda 30 ms y el filtro corre en memoria.
 - [x] **Tema claro y logo nuevo** (pedido del usuario, 2026-12-28; sirve a F6): botón para
   elegir tema en la web y en el acceso. El logo pixel en blanco y negro es del usuario.
 - [x] **Revisión UX/UI y crédito de Atacama Dev en el pie** (pedido del usuario, 2026-12-28;

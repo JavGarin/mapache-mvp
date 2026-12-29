@@ -206,8 +206,11 @@ def test_mismos_filtros_que_la_web(conn: Conn, bot: Telegram) -> None:
     )
     _correr(conn, bot)
     texto = bot.enviados[0][1]
-    assert "Mapache: 2 novedades" in texto
+    assert "Mapache: 3 novedades" in texto
     assert "Pintura uno" in texto and "Pintura sin monto" in texto
+    # Lo sin región no se pierde: va al final y aparte.
+    antes, despues = texto.split("— Sin región informada —")
+    assert "Pintura sin region" in despues and "Pintura sin region" not in antes
 
 
 def test_si_no_caben_van_las_de_cierre_mas_proximo(conn: Conn, bot: Telegram) -> None:
@@ -327,3 +330,35 @@ def test_main_no_muestra_el_error_de_la_base(
 def test_intereses_guardados_son_json(conn: Conn) -> None:
     _conectar(conn, ANA, "11", PINTURA)
     assert json.loads(conn.execute("SELECT filtros FROM intereses").fetchone()[0])
+
+
+def test_si_no_caben_se_corta_primero_lo_sin_region(conn: Conn, bot: Telegram) -> None:
+    _conectar(conn, ANA, "11", {**PINTURA, "regiones": ["Región del Maule"]})
+    relleno = "x" * 200
+    upsert_compras_agiles(
+        conn,
+        [_ca(f"2-{i}-COT26", f"Pintura propia {i:02d} {relleno}") for i in range(6)]
+        + [
+            _ca(
+                f"3-{i}-COT26",
+                f"Pintura ajena {i:02d} {relleno}",
+                region="",
+                cierre="2026-12-30T12:00:00+00:00",  # cierran antes
+            )
+            for i in range(20)
+        ],
+        INGESTA,
+    )
+    _correr(conn, bot)
+    [(_, texto)] = bot.enviados
+    assert texto.count("Pintura propia") == 6
+    assert 0 < texto.count("Pintura ajena") < 20
+    assert texto.index("Pintura ajena") > texto.rindex("Pintura propia")
+    assert len(texto) <= MAX_MSG_CHARS
+
+
+def test_sin_region_elegida_no_hay_seccion_aparte(conn: Conn, bot: Telegram) -> None:
+    _conectar(conn, ANA, "11", PINTURA)
+    upsert_licitaciones(conn, [_lic("1-1-LE26", "Pintura escuela")], INGESTA)
+    _correr(conn, bot)
+    assert "Sin región informada" not in bot.enviados[0][1]

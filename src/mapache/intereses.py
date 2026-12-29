@@ -66,5 +66,5 @@ def filtros(cfg: AppConfig, intereses: Intereses) -> dict[str, Filtro]:
 
 
 def en_region(intereses: Intereses, it: ItemGuardado) -> bool:
-    """Igual que la web al abrirla: con regiones elegidas, lo sin región se oculta."""
-    return not intereses.regiones or it.region in intereses.regiones
+    """Si va en sus resultados. Lo que no informa región va siempre, aparte."""
+    return not (intereses.regiones and it.region) or it.region in intereses.regiones

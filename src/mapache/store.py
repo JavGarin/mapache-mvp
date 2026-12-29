@@ -267,14 +267,15 @@ def completar_regiones(conn: Conn) -> int:
     """Da región a las licitaciones que no la tienen; devuelve cuántas.
 
     El listado v1 no la trae, pero el código empieza con la unidad compradora, igual
-    que en Compra Ágil. Se usa solo si esa unidad compra siempre en la misma región.
+    que en Compra Ágil. Se aprende de ambas fuentes (``guardar_region``), y se usa solo
+    si esa unidad compra siempre en la misma región.
     Todo ocurre dentro de la base: no descarga filas (egress).
     """
     with closing(conn.cursor()) as cur:
         cur.execute(
             "UPDATE items SET region = m.region FROM ("
             "SELECT split_part(code, '-', 1) AS unidad, MIN(region) AS region "
-            "FROM items WHERE source = 'compra_agil' AND region IS NOT NULL "
+            "FROM items WHERE region IS NOT NULL "
             "GROUP BY split_part(code, '-', 1) HAVING COUNT(DISTINCT region) = 1"
             ") AS m WHERE items.source = 'licitacion' AND items.region IS NULL "
             "AND split_part(items.code, '-', 1) = m.unidad"
@@ -282,6 +283,39 @@ def completar_regiones(conn: Conn) -> int:
         completadas = cur.rowcount
     conn.commit()
     return completadas
+
+
+def pendientes_de_region(conn: Conn, now: str, limite: int) -> list[str]:
+    """Licitaciones abiertas sin región: una por unidad compradora, nuevas primero.
+
+    Dentro de la unidad se elige al azar: si la API siempre falla en una licitación, no
+    bloquea a las demás.
+    """
+    rows = conn.execute(
+        _sql(
+            conn,
+            "SELECT code FROM (SELECT code, first_seen_at, ROW_NUMBER() OVER ("
+            "PARTITION BY split_part(code, '-', 1) ORDER BY random()) AS n "
+            "FROM items WHERE source = 'licitacion' AND region IS NULL "
+            "AND (cierre IS NULL OR cierre > ?) AND last_seen_at = ("
+            "SELECT MAX(last_seen_at) FROM items WHERE source = 'licitacion')"
+            ") AS p WHERE n = 1 ORDER BY first_seen_at DESC, code LIMIT ?",
+        ),
+        (now, limite),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def guardar_region(conn: Conn, codigo: str, region: str) -> None:
+    """Guarda la región de una licitación, leída de su detalle."""
+    conn.execute(
+        _sql(
+            conn,
+            "UPDATE items SET region = ? WHERE source = 'licitacion' AND code = ?",
+        ),
+        (region, codigo),
+    )
+    conn.commit()
 
 
 def upsert_compras_agiles(conn: Conn, items: list[CompraAgil], now: str) -> None:

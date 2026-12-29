@@ -26,7 +26,8 @@ seed ni llama a la API.
   privados. Sin `TELEGRAM_BOT_USERNAME` y `TELEGRAM_WEBHOOK_SECRET` no se ofrece.
 - **Qué recibe**: lo abierto que entró después de su marca `avisado_hasta` (parte al
   conectarse; nunca más de 48 h atrás) y coincide con sus intereses, con el mismo filtro que
-  la web (`intereses.filtros`). Con regiones elegidas, lo que no tiene región no se avisa.
+  la web (`intereses.filtros`). Con regiones elegidas, lo
+  que no la informa va al final, en una sección aparte, y es lo primero que se corta.
 - **Mensaje**: uno por persona y corrida, máximo 3.800 caracteres. Si no caben todas, van las
   de cierre más próximo y "y N más en Mapache". Sin novedades no se envía.
 - La marca avanza aunque no haya coincidencias: cambiar los intereses no trae lo anterior.
@@ -41,7 +42,7 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 1. **Licitaciones**: abiertas y presentes en el último listado sincronizado; filtro `include`/`exclude`; enlace a `DetailsAcquisition.aspx`.
 2. **Compra Ágil**: abiertas; filtro `compra_agil.include`/`exclude`; línea "organismo · región · $monto" si está guardada (el filtro de texto también la usa, y no distingue tildes); título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
 3. **Mis intereses**: `POST /api/search` recibe `rubros`, `incluir`, `excluir`, `regiones` y `monto_min`. Aparece lo que coincide con algún rubro o palabra propia y no contiene una palabra excluida. Cada rubro aplica solo sus propias exclusiones. El monto filtra solo Compra Ágil, y lo que no lo trae se muestra igual. Sin cuerpo, usa el rubro principal; un rubro que ya no existe se ignora. `GET /api/opciones` entrega los rubros y las regiones presentes. Los intereses se guardan en el navegador (`localStorage`) y cada cambio actualiza los resultados. "Limpiar todo" borra intereses, región y filtro de texto.
-   **Región**: control sobre los resultados, para ambas fuentes y cualquier rubro. Filtra en el navegador (sin consultar) y se guarda en `regiones`. Lo que no tiene región queda oculto tras "Mostrar también N sin región". En licitaciones se deduce en cada ingesta de la unidad compradora (inicio del código) con las Compras Ágiles, solo si la unidad compra en una única región: es la región de quien compra, no siempre la de la obra.
+   **Región**: control sobre los resultados, para ambas fuentes y cualquier rubro. Filtra en el navegador (sin consultar) y se guarda en `regiones`. Con una región elegida, lo que no la informa se muestra siempre, al final, en el grupo "Sin región informada". En licitaciones se deduce en cada ingesta de la unidad compradora (inicio del código) con lo que ya tiene región, solo si la unidad compra en una única región: es la región de quien compra, no siempre la de la obra.
 4. "Actualizado" = última sincronización del bot (hasta 12 h). Caché en memoria de 300 s.
 5. Pie de página "Fuente: Dirección ChileCompra".
 
@@ -95,7 +96,7 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   - `include` / `exclude`: listas de matching para cotizaciones Compra Ágil.
 
 ## Presupuesto de Solicitudes y Reintentos
-- Pipeline Telegram: ≤ 2 solicitudes por ejecución. Límite del proveedor: 10.000/día.
+- Listado de licitaciones: 1 solicitud por ejecución (+ reintentos). Límite del proveedor: 10.000/día.
 - Web: 0 solicitudes (lee la base).
 - La marca de agua de Compra Ágil avanza solo tras avisar el lote; si Telegram falla, la
   corrida siguiente lo relee y `sent` evita repetidos.
@@ -109,6 +110,11 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   15–70 páginas (~6 s cada una), tope 100. No corre en la primera carga ni mueve la marca de
   agua. Avisa solo las que nunca se avisaron, sin consultar el detalle. Si falla, queda en el
   log y la corrida sigue. Una compra puede verse cerrada hasta 12 h tras pasar a segundo llamado.
+- Regiones (bot, `consultar_regiones`): al final de cada corrida consulta el detalle v1
+  (`Comprador.RegionUnidad`) de una licitación abierta por unidad compradora sin región, y
+  la reutiliza para toda la unidad. Tope 100, 1 s antes de cada una, sin reintentos. Salta
+  los fallos sueltos; se detiene con un 429 o 3 fallos seguidos. No corre con seed ni
+  dry-run. Los nombres se llevan a la escritura de Compra Ágil (`client.REGIONES`).
 - Reintentos: 2 con backoff (2 s, 6 s) solo ante 5xx o timeout. 4xx falla de inmediato.
 - HTTP 429 v1: error explícito, sin reintento. v2 (límite de ráfaga medido): espera 60 s y
   reintenta 2 veces; si persiste, error explícito. Nunca se rota ticket ni IP.
