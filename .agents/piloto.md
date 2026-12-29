@@ -9,7 +9,7 @@ Pregunta a responder: ¿encuentran oportunidades útiles con menos esfuerzo que 
 
 ## Alcance
 **Incluye**: login, intereses por usuario, resultados de ambas fuentes, opinión por
-resultado, aviso por correo, medición de uso, web pública con HTTPS.
+resultado, aviso por Telegram, medición de uso, web pública con HTTPS.
 **No incluye**: pagos, ticket por usuario, equipos con varios usuarios por empresa, app
 móvil nativa, postular desde Mapache, histórico de licitaciones.
 
@@ -22,8 +22,8 @@ móvil nativa, postular desde Mapache, histórico de licitaciones.
 - **R3 Resultados**: solo lo abierto que coincide con los intereses, por cierre más próximo,
   con enlace a la ficha.
 - **R4 Opinión**: "Me sirve" / "No me sirve" en cada resultado.
-- **R5 Avisos**: correo con lo nuevo tras cada corrida; se puede desactivar. Sin nuevas, no
-  se envía. El Telegram actual sigue igual para el perfil principal.
+- **R5 Avisos**: Telegram con lo nuevo tras cada corrida (no correo; decisión del usuario,
+  2026-12-28); se puede desactivar. Sin nuevas, no se envía. El Telegram actual sigue igual para el perfil principal.
 - **R6 Mis datos**: aviso de privacidad antes de entrar, y eliminar la cuenta con sus datos.
 
 ## Requisitos no funcionales
@@ -78,7 +78,7 @@ Cada fase termina con `verify.sh` en verde y la aprobación del usuario.
 | 2 Mis intereses | R2 y R3 en la web local, guardado en el navegador | Probarla |
 | 3 Cuentas | R1, R4, R6, eventos, migración | Credenciales de Google, Turnstile y SMTP; autorizar la migración |
 | 4 Publicación | Web en internet, corridas puntuales | Hosting, dominio, plan de Supabase |
-| 5 Avisos | R5 | Revisar el texto del correo |
+| 5 Avisos | R5 | Aprobar el plan y revisar el texto del mensaje |
 | 6 Piloto | 2 usuarios la primera semana, luego 10 | Invitar a las personas |
 
 ## Riesgos

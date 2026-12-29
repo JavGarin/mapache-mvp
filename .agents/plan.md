@@ -24,6 +24,9 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - (2026-12-27) El nombre sigue siendo Mapache en la beta. "Mapachi" se descartó: ya lo usan
   otros. El definitivo se elige antes de cobrar, buscando la marca en INAPI.
 - (2026-12-27) F5 va después del lanzamiento. Primeras 2 invitaciones: 2026-12-28.
+- (2026-12-28) El usuario conversa seguido con los invitados para recoger mejoras y errores;
+  sin cuestionario ni fecha fija por ahora: él avisará el día final de la beta.
+- (2026-12-28) Los avisos por usuario (F5) van solo por Telegram; se descarta el correo.
 
 ## Pendiente
 - [ ] **D2**: probar con un lector de pantalla real.
