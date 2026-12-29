@@ -28,7 +28,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from mapache.client import Licitacion, fetch_active, parse_licitaciones
+from mapache.client import (
+    ClientError,
+    CuotaAgotada,
+    Licitacion,
+    fetch_active,
+    fetch_region,
+    parse_licitaciones,
+)
 from mapache.compra_agil import (
     PAUSA_SOLICITUDES,
     TZ_SANTIAGO,
@@ -47,7 +54,9 @@ from mapache.store import (
     completar_regiones,
     filter_new,
     get_watermark,
+    guardar_region,
     mark_sent,
+    pendientes_de_region,
     set_watermark,
     upsert_compras_agiles,
     upsert_licitaciones,
@@ -56,6 +65,8 @@ from mapache.store import (
 logger = logging.getLogger(__name__)
 
 CA_MAX_DETALLES = 20  # tope de consultas de detalle por corrida
+MAX_REGIONES = 100  # detalles v1 por corrida (aprobado por el usuario, 2026-12-29)
+MAX_FALLOS_REGION = 3  # seguidos: la API está caída, no es un caso suelto
 
 
 def _utc_now_iso() -> str:
@@ -92,6 +103,49 @@ def _completar_regiones(conn: Conn) -> None:
     except Exception as exc:  # noqa: BLE001
         conn.rollback()  # Postgres rechaza todo lo demás tras un error
         logger.warning("Regiones sin completar: %s", type(exc).__name__)
+
+
+def consultar_regiones(
+    conn: Conn,
+    ticket: str,
+    now_fn: Callable[[], str] = _utc_now_iso,
+    region_fn: Callable[[str, str], str | None] = fetch_region,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    """Consulta la región de hasta ``MAX_REGIONES`` unidades que no la tienen.
+
+    Un detalle por unidad compradora sirve para todas sus licitaciones. Salta los que
+    fallan y se detiene con la cuota agotada o ``MAX_FALLOS_REGION`` fallos seguidos.
+    Nunca detiene la corrida.
+    """
+    guardadas = consultadas = fallos = 0
+    try:
+        codigos = pendientes_de_region(conn, now_fn(), MAX_REGIONES)
+        conn.commit()  # no dejar una transacción abierta durante las consultas
+        for codigo in codigos:
+            sleep_fn(PAUSA_SOLICITUDES)
+            consultadas += 1
+            try:
+                region = region_fn(ticket, codigo)
+            except CuotaAgotada as exc:
+                logger.warning("Regiones: %s", exc)
+                break
+            except ClientError as exc:
+                logger.warning("Regiones: %s sin consultar: %s", codigo, exc)
+                fallos += 1
+                if fallos == MAX_FALLOS_REGION:
+                    break
+                continue
+            fallos = 0
+            if region:
+                guardar_region(conn, codigo, region)
+                guardadas += 1
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()  # Postgres rechaza todo lo demás tras un error
+        logger.warning("Regiones sin consultar: %s", type(exc).__name__)
+    logger.info("Regiones: %d de %d consultas la traían.", guardadas, consultadas)
+    if guardadas:
+        _completar_regiones(conn)
 
 
 def run_pipeline(

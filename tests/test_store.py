@@ -14,10 +14,12 @@ from mapache.store import (
     connect,
     filter_new,
     get_watermark,
+    guardar_region,
     is_new,
     listar_abiertos,
     mark_sent,
     open_db,
+    pendientes_de_region,
     set_watermark,
     upsert_compras_agiles,
     upsert_licitaciones,
@@ -284,7 +286,7 @@ def test_migracion_postgres_cubre_tablas_y_rls() -> None:
     sql = "\n".join(m.read_text(encoding="utf-8") for m in migs).lower()
     tablas = (
         "sent items sync_state invitados sesiones intereses opiniones eventos "
-        "intentos_codigo"
+        "intentos_codigo avisos_telegram"
     )
     for table in tablas.split():
         assert f"create table if not exists public.{table}" in sql
@@ -489,3 +491,40 @@ def test_listar_abiertos_arma_el_enlace_sin_leerlo(db: sqlite3.Connection) -> No
     (otra,) = listar_abiertos(db, "compra_agil", now=AHORA_UTC).items
     assert una.url == lic.url
     assert otra.url == ficha_url("100-1-COT26")
+
+
+def test_completar_regiones_aprende_de_otra_licitacion(db: sqlite3.Connection) -> None:
+    """Un solo detalle consultado sirve para toda la unidad."""
+    codigos = ("100-1-LE26", "100-2-LE26", "101-1-LE26")
+    lics = [_lic(c, "Obra", "2026-11-05T18:00:00") for c in codigos]
+    upsert_licitaciones(db, lics, now="2026-10-29T11:00:00+00:00")
+    guardar_region(db, "100-1-LE26", "Región del Maule")
+    assert completar_regiones(db) == 1
+    assert _regiones(db) == {
+        "100-1-LE26": "Región del Maule",
+        "100-2-LE26": "Región del Maule",
+        "101-1-LE26": None,
+    }
+
+
+def test_pendientes_de_region_una_por_unidad_y_nuevas_primero(
+    db: sqlite3.Connection,
+) -> None:
+    retirada = _lic("500-1-LE26", "Obra", "2026-11-05T18:00:00")
+    antes = [
+        _lic("100-1-LE26", "Obra", "2026-11-05T18:00:00"),
+        _lic("200-1-LE26", "Obra", "2026-10-01T18:00:00"),  # cerrada
+        _lic("300-1-LE26", "Obra", "2026-11-05T18:00:00"),
+    ]
+    upsert_licitaciones(db, [*antes, retirada], now="2026-10-28T11:00:00+00:00")
+    nuevas = [
+        _lic("400-1-LE26", "Obra", "2026-11-05T18:00:00"),
+        _lic("400-2-LE26", "Obra", "2026-11-05T18:00:00"),
+    ]
+    upsert_licitaciones(db, [*antes, *nuevas], now="2026-10-29T11:00:00+00:00")
+    guardar_region(db, "300-1-LE26", "Región del Maule")
+
+    primera, segunda = pendientes_de_region(db, AHORA_UTC, 10)
+    assert primera.startswith("400-")
+    assert segunda == "100-1-LE26"
+    assert pendientes_de_region(db, AHORA_UTC, 1)[0].startswith("400-")

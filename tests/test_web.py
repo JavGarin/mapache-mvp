@@ -524,6 +524,9 @@ def test_control_de_region_va_en_los_resultados() -> None:
     assert html.count('id="regiones"') == 1
     assert html.index('id="resultados"') < html.index('id="regiones"')
     assert "Es la región de quien compra" in html
+    # Lo sin región se ve siempre, al final y aparte: no hay casilla que marcar.
+    assert "Sin región informada" in html
+    assert "sinRegion" not in html
 
 
 @pytest.mark.parametrize(

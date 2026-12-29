@@ -52,8 +52,8 @@ Tablas nuevas (la migración se escribe en la fase 3 y se aplica con autorizaci�
 |---|---|
 | `invitados` | correo, fecha de invitación |
 | `sesiones` | hash del token, usuario, correo, creación y vencimiento |
-| `intereses` | usuario, empresa, filtros (JSON de "Mis intereses"), creación y cambio. Avisos sí/no: F5 |
-| `notifications` | usuario, canal, fuente, código, fecha (evita repetir avisos) |
+| `intereses` | usuario, empresa, filtros (JSON de "Mis intereses"), creación y cambio. |
+| `avisos_telegram` | usuario, correo, chat, hash del código para conectar y marca "avisado hasta" (F5; reemplaza a `notifications`) |
 | `opiniones` | usuario, fuente, código, sirve sí/no, fecha |
 | `eventos` | usuario, tipo (entrada, búsqueda cada 30 min como máximo, abrir ficha), fuente, código, fecha |
 

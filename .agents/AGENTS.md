@@ -39,12 +39,12 @@ HTML único sin frameworks JS.
 ## Estructura
 ```
 src/mapache/{__main__,config,client,compra_agil,matcher,store,notifier,pipeline,
-             web,auth,cuentas,login,mis_datos}.py
+             web,auth,cuentas,login,mis_datos,intereses,telegram,avisos}.py
 tests/            # espeja src/; fixtures en tests/fixtures; archivos solo en tmp_path
 supabase/migrations/  # esquema PostgreSQL versionado (aplicar antes de desplegar)
                       # nombre = versión que registra Supabase al aplicarla (list_migrations)
 scripts/          # utilidades offline (fetch_full, eval_matcher, explore_terms,
-                  # probe_compra_agil) e invitar
+                  # probe_compra_agil), invitar y conectar_bot
 app.py · vercel.json  # entrada y región de Vercel
 config.yaml       # keywords y parámetros (versionado) · .env → secretos (ignorado)
 .github/workflows/run.yml   # ingesta + Telegram (horario: pg_cron en Supabase)
@@ -67,4 +67,6 @@ secretos en el repo · entrada nueva en `progress.md`.
 - `bash .agents/harness/verify.sh` — ruff + format + pytest sobre src, tests y scripts;
   falla si los tests dejan archivos en el repo. `PYTHON=...` para otro intérprete.
 - `python -m mapache --dry-run [--fixture path.json]` — pipeline en consola, sin enviar.
+- `python -m mapache.avisos` — avisa a los usuarios conectados. **Envía de verdad** si `.env`
+  tiene `DATABASE_URL` y `TELEGRAM_TOKEN`.
 - `python -m mapache.web` — web local.

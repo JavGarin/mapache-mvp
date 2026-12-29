@@ -64,6 +64,15 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m mapache
 
+      # Aparte del aviso del dueño: usa lo que la ingesta acaba de guardar.
+      - name: Avisar a los usuarios
+        if: ${{ !inputs.seed }}
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          MAPACHE_URL: https://mapacheapp-three.vercel.app
+        run: python -m mapache.avisos
+
       # curl y no Python: el fallo puede estar en la instalación.
       - name: Avisar fallo por Telegram
         if: ${{ failure() }}

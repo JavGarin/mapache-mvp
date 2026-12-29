@@ -8,8 +8,11 @@ import pytest
 import requests
 
 from mapache.client import (
+    REGIONES,
     ClientError,
+    CuotaAgotada,
     fetch_active,
+    fetch_region,
     parse_licitaciones,
 )
 
@@ -283,3 +286,74 @@ def test_fetch_active_4xx_no_filtra_ticket_del_cuerpo() -> None:
         fetch_active(secret, session=mock_session, sleeper=MagicMock())
 
     assert secret not in str(exc_info.value)
+
+
+# --- Región por detalle -----------------------------------------------------
+
+
+def _detalle(region: object, status: int = 200) -> MagicMock:
+    """Sesión que responde un detalle con la estructura real (2026-12-29)."""
+    resp = MagicMock(spec=requests.Response, status_code=status, text="")
+    if status >= 500:
+        resp.raise_for_status.side_effect = requests.HTTPError(response=resp)
+    resp.json.return_value = {
+        "Listado": [
+            {"CodigoExterno": "1-1-LE26", "Comprador": {"RegionUnidad": region}}
+        ]
+    }
+    return MagicMock(get=MagicMock(return_value=resp))
+
+
+@pytest.mark.parametrize(
+    ("recibida", "esperada"),
+    [
+        ("Región de Valparaíso ", "Región de Valparaíso"),  # así llega de la API
+        ("REGION DEL MAULE", "Región del Maule"),
+        (
+            "Región del Libertador General Bernardo O'Higgins",
+            "Región del Libertador General Bernardo O´Higgins",
+        ),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_fetch_region_usa_la_escritura_de_compra_agil(
+    recibida: str | None, esperada: str | None
+) -> None:
+    http = _detalle(recibida)
+    assert fetch_region("t", "1-1-LE26", session=http) == esperada
+    assert http.get.call_args.kwargs["params"] == {"codigo": "1-1-LE26", "ticket": "t"}
+
+
+def test_fetch_region_desconocida_se_registra_y_no_se_usa(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    assert fetch_region("t", "1-1-LE26", session=_detalle("Región Nueva")) is None
+    assert "Región Nueva" in caplog.text
+    assert len(REGIONES) == 16
+
+
+def test_fetch_region_no_reintenta_ni_muestra_el_ticket(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    http = _detalle("", status=500)
+    with pytest.raises(ClientError) as exc:
+        fetch_region("secreto", "1-1-LE26", session=http)
+    assert http.get.call_count == 1
+    http.get.side_effect = requests.Timeout("...&ticket=secreto")
+    with pytest.raises(ClientError) as otra:
+        fetch_region("secreto", "1-1-LE26", session=http)
+    assert "secreto" not in f"{exc.value} {otra.value} {caplog.text}"
+
+
+def test_fetch_region_distingue_la_cuota() -> None:
+    with pytest.raises(CuotaAgotada):
+        fetch_region("t", "1-1-LE26", session=_detalle("", status=429))
+
+
+@pytest.mark.parametrize("cuerpo", [[], {}, {"Listado": []}, {"Listado": [{}]}])
+def test_fetch_region_estructura_inesperada(cuerpo: object) -> None:
+    http = _detalle("")
+    http.get.return_value.json.return_value = cuerpo
+    with pytest.raises(ClientError, match="Estructura inesperada"):
+        fetch_region("t", "1-1-LE26", session=http)

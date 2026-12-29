@@ -8,10 +8,12 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from mapache.auth import Identidad
-from mapache.store import Conn, _sql
+from mapache.store import Conn, _a_datetime, _sql
 
 
 def normalizar_correo(correo: str) -> str:
@@ -225,9 +227,112 @@ def registrar_evento(
     conn.commit()
 
 
+def guardar_codigo_telegram(
+    conn: Conn, quien: Identidad, codigo: str, vence: str
+) -> None:
+    """Guarda el hash del código para conectar un chat; reemplaza el anterior."""
+    conn.execute(
+        _sql(
+            conn,
+            "INSERT INTO avisos_telegram (usuario_id, correo, codigo_hash, "
+            "codigo_vence_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (usuario_id) DO UPDATE SET correo = excluded.correo, "
+            "codigo_hash = excluded.codigo_hash, "
+            "codigo_vence_at = excluded.codigo_vence_at",
+        ),
+        (quien.usuario_id, quien.correo, _hash(codigo), vence),
+    )
+    conn.commit()
+
+
+def conectar_chat(conn: Conn, codigo: str, chat_id: str, now: str) -> bool:
+    """Conecta un chat con un código vigente de alguien invitado, y gasta el código.
+
+    La marca parte ahora: solo se avisa lo que entre después.
+    """
+    cur = conn.execute(
+        _sql(
+            conn,
+            "UPDATE avisos_telegram SET chat_id = ?, avisado_hasta = ?, "
+            "codigo_hash = NULL, codigo_vence_at = NULL "
+            "WHERE codigo_hash = ? AND codigo_vence_at > ? "
+            "AND correo IN (SELECT correo FROM invitados)",
+        ),
+        (chat_id, now, _hash(codigo), now),
+    )
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def chat_conectado(conn: Conn, usuario_id: str) -> bool:
+    """Si la persona tiene un chat conectado."""
+    row = conn.execute(
+        _sql(
+            conn,
+            "SELECT 1 FROM avisos_telegram "
+            "WHERE usuario_id = ? AND chat_id IS NOT NULL",
+        ),
+        (usuario_id,),
+    ).fetchone()
+    return row is not None
+
+
+def chat_en_uso(conn: Conn, chat_id: str) -> bool:
+    """Si alguien ya conectó ese chat."""
+    row = conn.execute(
+        _sql(conn, "SELECT 1 FROM avisos_telegram WHERE chat_id = ?"), (chat_id,)
+    ).fetchone()
+    return row is not None
+
+
+def desconectar_chat(conn: Conn, usuario_id: str) -> None:
+    """Borra el chat de la persona y su código pendiente. Idempotente."""
+    conn.execute(
+        _sql(conn, "DELETE FROM avisos_telegram WHERE usuario_id = ?"), (usuario_id,)
+    )
+    conn.commit()
+
+
+@dataclass(frozen=True)
+class Suscripcion:
+    """Persona conectada a Telegram, con sus intereses (vacíos si no los define)."""
+
+    usuario_id: str
+    chat_id: str
+    avisado_hasta: datetime
+    filtros: dict[str, Any]
+
+
+def listar_suscripciones(conn: Conn) -> list[Suscripcion]:
+    """Personas conectadas cuya invitación sigue vigente."""
+    rows = conn.execute(
+        "SELECT a.usuario_id, a.chat_id, a.avisado_hasta, i.filtros "
+        "FROM avisos_telegram a JOIN invitados v ON v.correo = a.correo "
+        "LEFT JOIN intereses i ON i.usuario_id = a.usuario_id "
+        "WHERE a.chat_id IS NOT NULL ORDER BY a.usuario_id"
+    ).fetchall()
+    return [
+        Suscripcion(str(u), chat, _a_datetime(hasta), json.loads(f) if f else {})
+        for u, chat, hasta, f in rows
+    ]
+
+
+def marcar_avisado(conn: Conn, quien: Suscripcion, now: str) -> None:
+    """Avanza la marca de la persona, salvo que haya cambiado de chat."""
+    conn.execute(
+        _sql(
+            conn,
+            "UPDATE avisos_telegram SET avisado_hasta = ? "
+            "WHERE usuario_id = ? AND chat_id = ?",
+        ),
+        (now, quien.usuario_id, quien.chat_id),
+    )
+    conn.commit()
+
+
 def eliminar_cuenta(conn: Conn, quien: Identidad) -> None:
     """Borra a la persona y todo lo suyo, invitación incluida, o nada si falla."""
-    for tabla in ("intereses", "opiniones", "eventos", "sesiones"):
+    for tabla in ("intereses", "opiniones", "eventos", "avisos_telegram", "sesiones"):
         conn.execute(
             _sql(conn, f"DELETE FROM {tabla} WHERE usuario_id = ?"),
             (quien.usuario_id,),

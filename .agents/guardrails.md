@@ -8,6 +8,8 @@
 - No usar el ticket de ejemplo de la documentación pública.
 - Login: usar solo la clave publicable de Supabase. El secreto de Google va directo al panel
   de Supabase. Nunca registrar tokens de sesión ni códigos de acceso.
+- `TELEGRAM_WEBHOOK_SECRET` solo en `.env` y Vercel. El token del bot nunca va a Vercel: la
+  web contesta al webhook sin él.
 - `TURNSTILE_SECRET_KEY` solo en `.env` o en los secretos del hosting.
 - El token de GitHub que usa pg_cron (`github_dispatch_token`) vive solo en Vault de
   Supabase: fine-grained, solo este repo, "Actions: Read and write". Nunca en migraciones.
@@ -20,7 +22,7 @@ Fuente: https://www.chilecompra.gob.cl/api/ (revisado 2026-12-11).
   Sin scraping de páginas HTML (política del proyecto).
 - Cuota: 10.000 solicitudes/día por ticket, no modificable; prohibido eludirla. Monitoreo
   por IP; el uso abusivo puede suspender o bloquear el ticket.
-- Presupuesto por ejecución: v1 = 1 solicitud (+ reintentos); la web no llama a la API; ingesta v2 incremental ≤ 200 páginas + relectura de abiertas ≤ 100 páginas (aprobado por el usuario, 2026-12-28) + ≤ 20 detalles. Siempre 1 s entre páginas.
+- Presupuesto por ejecución: v1 = 1 listado (+ reintentos) + ≤ 100 detalles para completar regiones (aprobado por el usuario, 2026-12-29); la web no llama a la API; ingesta v2 incremental ≤ 200 páginas + relectura de abiertas ≤ 100 páginas (aprobado por el usuario, 2026-12-28) + ≤ 20 detalles. Siempre 1 s entre páginas.
 - Reintentar solo 5xx/timeout con backoff. 429: v1 no se reintenta; v2 espera 60 s
   (máx. 2 veces). Sin polling continuo.
 - 1 ticket = 1 persona. No rotar tickets ni IPs.

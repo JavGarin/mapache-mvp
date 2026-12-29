@@ -396,8 +396,9 @@ LOGIN_HTML = """\
       <p class="muted">Solo con invitación.</p>
       <details class="muted">
         <summary>Qué guardamos</summary>
-        <p>Tu correo, para identificarte; tus intereses y opiniones; y cuándo entras,
-          buscas o abres una ficha, para evaluar el piloto. Los datos se alojan en
+        <p>Tu correo, para identificarte; tus intereses y opiniones; tu chat de
+          Telegram, si lo conectas; y cuándo entras, buscas o abres una ficha, para
+          evaluar el piloto. Los datos se alojan en
           Supabase. Puedes eliminar todo desde "Mi cuenta".</p>
       </details>
     </div>

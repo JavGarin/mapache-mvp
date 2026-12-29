@@ -84,6 +84,18 @@ def test_humo_bot_y_web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         partial(cli.notificar_compra_agil, sleep_fn=lambda _: None),
     )
 
+    region = MagicMock(return_value="Región del Maule")
+    monkeypatch.setattr(
+        cli,
+        "consultar_regiones",
+        partial(
+            cli.consultar_regiones,
+            now_fn=lambda: AHORA,
+            region_fn=region,
+            sleep_fn=lambda _: None,
+        ),
+    )
+
     args = ["--config", str(config), "--db", str(db)]
 
     # Corrida 1: avisa la licitación; Compra Ágil solo siembra.

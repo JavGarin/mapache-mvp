@@ -171,3 +171,13 @@ def test_readme_documenta_uso_local_y_fallos() -> None:
     assert "python -m mapache.web" in content
     assert "verify.sh" in content
     assert "## Si una ejecución falla" in content
+
+
+def test_avisos_a_usuarios_van_despues_del_bot() -> None:
+    """F5: paso propio, sin seed, y sin el chat ni el ticket del dueño."""
+    pasos = _pasos(WORKFLOW_FILE, "run")
+    comandos = [p.get("run", "") for p in pasos]
+    i = comandos.index("python -m mapache.avisos")
+    assert i == comandos.index("python -m mapache") + 1
+    assert pasos[i]["if"] == "${{ !inputs.seed }}"
+    assert set(pasos[i]["env"]) == {"TELEGRAM_TOKEN", "DATABASE_URL", "MAPACHE_URL"}

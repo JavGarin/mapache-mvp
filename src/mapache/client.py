@@ -14,6 +14,8 @@ from typing import Any
 
 import requests
 
+from mapache.matcher import normalize
+
 logger = logging.getLogger(__name__)
 
 API_URL = "https://api.mercadopublico.cl/servicios/v1/publico/licitaciones.json"
@@ -32,8 +34,35 @@ MSG_CUOTA = (
 )
 
 
+# Como las escribe la API v2 (Compra Ágil): una sola escritura por región, porque el
+# filtro compara el texto. La v1 agrega espacios al final (visto el 2026-12-29).
+REGIONES = (
+    "Región de Arica y Parinacota",
+    "Región de Tarapacá",
+    "Región de Antofagasta",
+    "Región de Atacama",
+    "Región de Coquimbo",
+    "Región de Valparaíso",
+    "Región Metropolitana de Santiago",
+    "Región del Libertador General Bernardo O´Higgins",
+    "Región del Maule",
+    "Región del Ñuble",
+    "Región del Biobío",
+    "Región de la Araucanía",
+    "Región de Los Ríos",
+    "Región de los Lagos",
+    "Región Aysén del General Carlos Ibáñez del Campo",
+    "Región de Magallanes y de la Antártica",
+)
+_REGION_POR_NOMBRE = {normalize(r): r for r in REGIONES}
+
+
 class ClientError(Exception):
     """Error al comunicarse con la API de Mercado Público o al parsear datos."""
+
+
+class CuotaAgotada(ClientError):
+    """HTTP 429: no seguir consultando."""
 
 
 @dataclass(frozen=True)
@@ -124,6 +153,89 @@ def parse_licitaciones(payload: Any) -> list[Licitacion]:
     return licitaciones
 
 
+def _consultar(
+    params: dict[str, str],
+    ticket: str,
+    http: requests.Session,
+    sleeper: Callable[[float], None],
+    esperas: tuple[int, ...],
+) -> Any:
+    """GET a la API v1: devuelve el JSON o lanza ``ClientError`` sin el ticket.
+
+    Reintenta tras cada una de ``esperas``, solo ante 5xx o timeout. Las excepciones de
+    ``requests`` no se encadenan: su texto incluye la URL con el ticket.
+    """
+    params = {**params, "ticket": ticket}
+    max_intentos = 1 + len(esperas)
+
+    for intento in range(1, max_intentos + 1):
+        logger.info(
+            "Consultando Mercado Público (intento %d/%d).",
+            intento,
+            max_intentos,
+        )
+        try:
+            resp = http.get(API_URL, params=params, timeout=DEFAULT_TIMEOUT)
+
+            # 4xx: fallo directo sin reintentar
+            if resp.status_code == 429:
+                logger.error("Mercado Público respondió 429 (cuota agotada).")
+                raise CuotaAgotada(MSG_CUOTA)
+            if 400 <= resp.status_code < 500:
+                cuerpo = resp.text[:100]
+                if ticket:
+                    cuerpo = cuerpo.replace(ticket, "<redacted>")
+                logger.error(
+                    "Error de cliente HTTP %d recibido de Mercado Público.",
+                    resp.status_code,
+                )
+                raise ClientError(
+                    f"Error HTTP {resp.status_code} al consultar Mercado Público: "
+                    f"{cuerpo}"
+                )
+
+            # 5xx: verificar status
+            resp.raise_for_status()
+
+            try:
+                return resp.json()
+            except ValueError as exc:
+                raise ClientError(
+                    "Estructura inesperada: la respuesta no es un JSON válido."
+                ) from exc
+
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else 0
+            if 500 <= status < 600 and intento < max_intentos:
+                delay = esperas[intento - 1]
+                logger.warning(
+                    "Error HTTP %d de servidor. Reintentando en %d s...",
+                    status,
+                    delay,
+                )
+                sleeper(delay)
+                continue
+            raise ClientError(
+                f"Error HTTP {status} tras {intento} intento(s) en Mercado Público."
+            ) from None
+
+        except (requests.Timeout, requests.ConnectionError):
+            if intento < max_intentos:
+                delay = esperas[intento - 1]
+                logger.warning(
+                    "Timeout o error de conexión. Reintentando en %d s...",
+                    delay,
+                )
+                sleeper(delay)
+                continue
+            raise ClientError(
+                f"Error de conexión/timeout tras {intento} intento(s) "
+                "en Mercado Público."
+            ) from None
+
+    raise ClientError("Reintentos agotados sin éxito al consultar Mercado Público.")
+
+
 def fetch_active(
     ticket: str,
     session: requests.Session | None = None,
@@ -148,74 +260,38 @@ def fetch_active(
         ClientError: Ante 4xx, reintentos agotados o fallo de parseo.
     """
     http = session or requests.Session()
-    params = {"estado": "activas", "ticket": ticket}
-    max_intentos = 1 + len(BACKOFF_DELAYS)
+    return parse_licitaciones(
+        _consultar({"estado": "activas"}, ticket, http, sleeper, BACKOFF_DELAYS)
+    )
 
-    for intento in range(1, max_intentos + 1):
-        logger.info(
-            "Consultando Mercado Público (intento %d/%d).",
-            intento,
-            max_intentos,
-        )
-        try:
-            resp = http.get(API_URL, params=params, timeout=DEFAULT_TIMEOUT)
 
-            # 4xx: fallo directo sin reintentar
-            if resp.status_code == 429:
-                logger.error("Mercado Público respondió 429 (cuota agotada).")
-                raise ClientError(MSG_CUOTA)
-            if 400 <= resp.status_code < 500:
-                cuerpo = resp.text[:100]
-                if ticket:
-                    cuerpo = cuerpo.replace(ticket, "<redacted>")
-                logger.error(
-                    "Error de cliente HTTP %d recibido de Mercado Público.",
-                    resp.status_code,
-                )
-                raise ClientError(
-                    f"Error HTTP {resp.status_code} al consultar Mercado Público: "
-                    f"{cuerpo}"
-                )
+def _region_conocida(nombre: str) -> str | None:
+    """Región con la escritura de Compra Ágil; ``None`` si no es una de las 16."""
+    if not nombre.strip():
+        return None
+    region = _REGION_POR_NOMBRE.get(normalize(nombre))
+    if region is None:
+        logger.warning("Región desconocida en la API v1: %r", nombre)
+    return region
 
-            # 5xx: verificar status
-            resp.raise_for_status()
 
-            try:
-                data = resp.json()
-            except ValueError as exc:
-                raise ClientError(
-                    "Estructura inesperada: la respuesta no es un JSON válido."
-                ) from exc
+def fetch_region(
+    ticket: str, codigo: str, session: requests.Session | None = None
+) -> str | None:
+    """Región de la unidad compradora de una licitación, según su detalle.
 
-            return parse_licitaciones(data)
+    No reintenta: la corrida siguiente vuelve a probar.
 
-        except requests.HTTPError as exc:
-            status = exc.response.status_code if exc.response is not None else 0
-            if 500 <= status < 600 and intento < max_intentos:
-                delay = BACKOFF_DELAYS[intento - 1]
-                logger.warning(
-                    "Error HTTP %d de servidor. Reintentando en %d s...",
-                    status,
-                    delay,
-                )
-                sleeper(delay)
-                continue
-            raise ClientError(
-                f"Error HTTP {status} tras {intento} intento(s) en Mercado Público."
-            ) from None
+    Returns:
+        La región, o ``None`` si el detalle no la informa o no es conocida.
 
-        except (requests.Timeout, requests.ConnectionError):
-            if intento < max_intentos:
-                delay = BACKOFF_DELAYS[intento - 1]
-                logger.warning(
-                    "Timeout o error de conexión. Reintentando en %d s...",
-                    delay,
-                )
-                sleeper(delay)
-                continue
-            raise ClientError(
-                f"Error de conexión/timeout tras {intento} intento(s) "
-                "en Mercado Público."
-            ) from None
-
-    raise ClientError("Reintentos agotados sin éxito al consultar Mercado Público.")
+    Raises:
+        ClientError: Ante un fallo; ``CuotaAgotada`` si la API responde 429.
+    """
+    http = session or requests.Session()
+    datos = _consultar({"codigo": codigo}, ticket, http, time.sleep, ())
+    try:
+        region = datos["Listado"][0]["Comprador"]["RegionUnidad"]
+    except (KeyError, IndexError, TypeError):
+        raise ClientError("Estructura inesperada: detalle sin región.") from None
+    return _region_conocida(region) if isinstance(region, str) else None

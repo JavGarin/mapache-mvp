@@ -18,6 +18,7 @@ from mapache.notifier import ConsoleNotifier, NotifierError, TelegramNotifier
 from mapache.pipeline import (
     FUENTE_CA,
     confirmar_compra_agil,
+    consultar_regiones,
     notificar_compra_agil,
     releer_abiertas,
     run_pipeline,
@@ -148,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
                         enviadas_ca += notificar_compra_agil(
                             conn, releidas, config, notifier, seed=args.seed
                         )
+                # Al final de todo; los avisos a usuarios corren después.
+                if not args.seed:
+                    consultar_regiones(conn, ticket=config.mp_ticket)
         finally:
             conn.close()
 

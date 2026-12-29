@@ -13,7 +13,8 @@ Tablas (en Postgres las crea ``supabase/migrations``; en SQLite, ``open_db``):
 - ``sync_state(source, watermark, updated_at)``: marca de agua por fuente.
 - ``invitados``, ``sesiones`` e ``intentos_codigo``: acceso a la web (ver
   ``cuentas``).
-- ``intereses``, ``opiniones`` y ``eventos``: datos de cada persona (``cuentas``).
+- ``intereses``, ``opiniones``, ``eventos`` y ``avisos_telegram``: datos de cada
+  persona (``cuentas``).
 """
 
 from __future__ import annotations
@@ -92,6 +93,14 @@ _SQLITE_DDL = (
         id           INTEGER PRIMARY KEY,
         correo_hash  TEXT NOT NULL,
         probado_at   TEXT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS avisos_telegram (
+        usuario_id       TEXT PRIMARY KEY,
+        correo           TEXT NOT NULL,
+        codigo_hash      TEXT UNIQUE,
+        codigo_vence_at  TEXT,
+        chat_id          TEXT,
+        avisado_hasta    TEXT
     )""",
 )
 
@@ -258,14 +267,15 @@ def completar_regiones(conn: Conn) -> int:
     """Da región a las licitaciones que no la tienen; devuelve cuántas.
 
     El listado v1 no la trae, pero el código empieza con la unidad compradora, igual
-    que en Compra Ágil. Se usa solo si esa unidad compra siempre en la misma región.
+    que en Compra Ágil. Se aprende de ambas fuentes (``guardar_region``), y se usa solo
+    si esa unidad compra siempre en la misma región.
     Todo ocurre dentro de la base: no descarga filas (egress).
     """
     with closing(conn.cursor()) as cur:
         cur.execute(
             "UPDATE items SET region = m.region FROM ("
             "SELECT split_part(code, '-', 1) AS unidad, MIN(region) AS region "
-            "FROM items WHERE source = 'compra_agil' AND region IS NOT NULL "
+            "FROM items WHERE region IS NOT NULL "
             "GROUP BY split_part(code, '-', 1) HAVING COUNT(DISTINCT region) = 1"
             ") AS m WHERE items.source = 'licitacion' AND items.region IS NULL "
             "AND split_part(items.code, '-', 1) = m.unidad"
@@ -273,6 +283,39 @@ def completar_regiones(conn: Conn) -> int:
         completadas = cur.rowcount
     conn.commit()
     return completadas
+
+
+def pendientes_de_region(conn: Conn, now: str, limite: int) -> list[str]:
+    """Licitaciones abiertas sin región: una por unidad compradora, nuevas primero.
+
+    Dentro de la unidad se elige al azar: si la API siempre falla en una licitación, no
+    bloquea a las demás.
+    """
+    rows = conn.execute(
+        _sql(
+            conn,
+            "SELECT code FROM (SELECT code, first_seen_at, ROW_NUMBER() OVER ("
+            "PARTITION BY split_part(code, '-', 1) ORDER BY random()) AS n "
+            "FROM items WHERE source = 'licitacion' AND region IS NULL "
+            "AND (cierre IS NULL OR cierre > ?) AND last_seen_at = ("
+            "SELECT MAX(last_seen_at) FROM items WHERE source = 'licitacion')"
+            ") AS p WHERE n = 1 ORDER BY first_seen_at DESC, code LIMIT ?",
+        ),
+        (now, limite),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def guardar_region(conn: Conn, codigo: str, region: str) -> None:
+    """Guarda la región de una licitación, leída de su detalle."""
+    conn.execute(
+        _sql(
+            conn,
+            "UPDATE items SET region = ? WHERE source = 'licitacion' AND code = ?",
+        ),
+        (region, codigo),
+    )
+    conn.commit()
 
 
 def upsert_compras_agiles(conn: Conn, items: list[CompraAgil], now: str) -> None:
@@ -308,6 +351,7 @@ class ItemGuardado:
     datos: str = ""  # "organismo · región · $monto"; vacío si no hay
     region: str | None = None
     monto_clp: int | None = None
+    visto: datetime | None = None  # primera ingesta; solo al pedir ``desde``
 
 
 @dataclass(frozen=True)
@@ -331,7 +375,9 @@ def marca_ingesta(conn: Conn) -> tuple[tuple[str, str], ...]:
     return tuple(sorted((source, str(ultimo)) for source, ultimo in rows))
 
 
-def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
+def listar_abiertos(
+    conn: Conn, source: str, now: str, desde: str | None = None
+) -> Catalogo:
     """Devuelve los ítems sin cerrar de ``source``, por cierre (sin fecha al final).
 
     Licitaciones: solo las del último listado, porque la API v1 entrega todas las
@@ -340,18 +386,23 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
 
     Args:
         now: Instante actual en ISO UTC.
+        desde: Solo lo que entró a la base después de este instante, en ISO UTC.
     """
     (ultimo,) = conn.execute(
         _sql(conn, "SELECT MAX(last_seen_at) FROM items WHERE source = ?"), (source,)
     ).fetchone()
     query = (
-        "SELECT code, nombre, cierre, organismo, region, monto_clp FROM items "
+        "SELECT code, nombre, cierre, organismo, region, monto_clp, "
+        f"{'first_seen_at' if desde else 'NULL'} FROM items "
         "WHERE source = ? AND (cierre IS NULL OR cierre > ?)"
     )
     params = [source, now]
     if source == "licitacion":
         query += " AND last_seen_at = ?"
         params.append(ultimo)
+    if desde:
+        query += " AND first_seen_at > ?"
+        params.append(desde)
     query += " ORDER BY cierre IS NULL, cierre, code"
     enlace = BASE_DETAIL_URL.__add__ if source == "licitacion" else ficha_url
     rows = conn.execute(_sql(conn, query), tuple(params)).fetchall()
@@ -365,8 +416,9 @@ def listar_abiertos(conn: Conn, source: str, now: str) -> Catalogo:
                 linea_datos(organismo, region, monto),
                 region,
                 monto,
+                _a_datetime(visto),
             )
-            for code, nombre, cierre, organismo, region, monto in rows
+            for code, nombre, cierre, organismo, region, monto, visto in rows
         ],
         actualizado=_a_datetime(ultimo),
     )
