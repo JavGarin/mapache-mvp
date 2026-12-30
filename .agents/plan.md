@@ -67,8 +67,8 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   20:17: 1 conectada, 1 aviso enviado, 0 fallidos.
 - [ ] **Filtro por comuna** (pedido de un invitado, aprobado por el usuario, 2026-12-30; sirve
   a F6): quien reparte necesita menos que la región. Usa la comuna de quien compra; la de
-  entrega no viene en los datos. Falta aplicar la migración `comuna`, fusionar y revisar la
-  primera corrida: 1.181 unidades por consultar, unos 6 días si la v1 no corta con 429; van
+  entrega no viene en los datos. Migración `20261230161901` aplicada; falta fusionar y revisar
+  la primera corrida: 1.181 unidades por consultar, unos 6 días si la v1 no corta con 429; van
   primero las regiones que eligieron los usuarios. Decisión del usuario (2026-12-30): otras
   comunas de la región no se ocultan, van plegadas al final.
 - [ ] **Canal de avisos sin Telegram**: un invitado no usa Telegram. Preguntarle qué usa a
