@@ -36,6 +36,10 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - Hay más de 12 servicios parecidos en Chile. Ser gratis, avisar y filtrar por comuna ya no
   diferencia. No se compite en IA ni en historial de precios.
 - Mapache crece por partes: cada mejora debe ayudar a la primera venta.
+- Se diferencia por ser lo más fácil de entender, leer y usar. Sirve a personas naturales,
+  pymes y empresas grandes, pero se parte por la primera venta. La IA, mucho después.
+- Etapas: (1) que sirva: 5 a 10 invitados que vuelvan cada semana; (2) que paguen, con venta
+  directa; (3) publicidad, solo con clientes que renuevan. Precio y metas: nota del usuario.
 
 ## Pendiente
 - [ ] **D2**: probar con un lector de pantalla real.
@@ -80,12 +84,16 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   revisar la primera corrida: 1.181 unidades por consultar, unos 6 días si la v1 no corta con 429; van
   primero las regiones que eligieron los usuarios. Decisión del usuario (2026-12-30): otras
   comunas de la región no se ocultan, van plegadas al final.
-- [ ] **"Cierra pronto" y "Nueva"** (aprobado por el usuario, 2026-12-30; sirve a F6): la
+- [x] **"Cierra pronto" y "Nueva"** (#33, aprobado por el usuario, 2026-12-30; sirve a F6): la
   tarjeta dice cuántas horas quedan si faltan menos de 48, y marca lo que entró desde la
   última visita. Sin llamadas nuevas a la API ni escrituras en Supabase.
-- [ ] **Canal de avisos sin Telegram**: un invitado no usa Telegram. Preguntarle qué usa a
-  diario; después decide el usuario (el correo se descartó el
-  2026-12-28). Avisos por WhatsApp: su API se paga, no antes de tener ingresos.
+- [ ] **Canal de avisos sin Telegram** (prioridad del usuario, 2026-12-30; antes de cobrar):
+  no todos usan Telegram. Por decidir: reconsiderar el correo, descartado el 2026-12-28.
+  Resend gratis da 3.000 al mes y 100 al día, y pide dominio propio: alcanza con un resumen
+  diario por persona, no con uno por corrida. WhatsApp automático se paga: con ingresos.
+- [ ] **Corridas de Compra Ágil de día** (medido el 2026-12-30, por aprobar): sumar 12:17 y
+  16:17 de lunes a viernes, solo publicaciones nuevas y avisos. Casi todo se publica entre
+  las 08:00 y las 20:00; con el aviso de las 20:17 quedan unas 19 h para cotizar.
 - [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas. La app de Google
   está en prueba: cada invitado se agrega también como usuario de prueba en Google Cloud.
   Antes de llegar a 10, pasarla a producción.
@@ -94,8 +102,10 @@ Por fases: no empezar una fase F sin aprobar la anterior.
 ## Backlog
 - Consultas `q` en API v2.
 - Ideas del 2026-12-30, sin aprobar, en este orden: guía corta de primera venta; botón
-  "Enviar por WhatsApp" (enlace `wa.me`, gratis); más corridas de Compra Ágil al día
-  (medir antes cuota y egress).
+  "Enviar por WhatsApp" (enlace `wa.me`, gratis).
+- Antes de cobrar: Vercel Pro y Supabase Pro (respaldos), nombre en INAPI y dominio, app de
+  Google en producción, términos y privacidad (Ley 21.719, vigente desde el 2026-12-01) y
+  confirmar con ChileCompra el uso comercial de la API.
 - Por investigar: sacar la comuna de entrega de la dirección en el detalle v2 (`entrega`).
   Cuesta una consulta por compra.
 - Detalle masivo de cotizaciones.
