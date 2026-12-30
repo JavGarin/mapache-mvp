@@ -39,7 +39,7 @@ HTML único sin frameworks JS.
 ## Estructura
 ```
 src/mapache/{__main__,config,client,compra_agil,matcher,store,notifier,pipeline,
-             web,auth,cuentas,login,mis_datos,intereses,telegram,avisos}.py
+             web,auth,cuentas,login,mis_datos,intereses,telegram,avisos,excel}.py
 tests/            # espeja src/; fixtures en tests/fixtures; archivos solo en tmp_path
 supabase/migrations/  # esquema PostgreSQL versionado (aplicar antes de desplegar)
                       # nombre = versión que registra Supabase al aplicarla (list_migrations)
