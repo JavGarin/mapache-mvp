@@ -24,7 +24,15 @@ from mapache.cuentas import (
     listar_suscripciones,
     marcar_avisado,
 )
-from mapache.intereses import Intereses, en_region, filtros
+from mapache.intereses import (
+    SIN_COMUNA,
+    SIN_REGION,
+    Intereses,
+    aparte,
+    en_region,
+    filtros,
+    otra_comuna,
+)
 from mapache.notifier import (
     ATRIBUCION,
     MAX_MSG_CHARS,
@@ -39,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 HORAS_MAXIMO = 48  # tras una pausa larga, no se avisa todo lo acumulado
 FUENTES = {"licitacion": "Licitaciones", "compra_agil": "Compra Ágil"}
-SIN_REGION = "Sin región informada"
+SECCIONES = (*FUENTES.values(), SIN_COMUNA, SIN_REGION)  # en este orden
 
 Novedad = tuple[str, ItemGuardado]  # (fuente, ítem)
 
@@ -52,32 +60,39 @@ class Resumen(NamedTuple):
 
 
 def armar_mensaje(
-    novedades: list[Novedad], url_web: str, por_region: bool = False
+    novedades: list[Novedad], url_web: str, intereses: Intereses, otras: int = 0
 ) -> str:
     """Un solo mensaje, por fuente. Si no caben todas, van las que cierran antes.
 
-    Con ``por_region`` (la persona eligió regiones), lo que no la informa va al final y
-    es lo primero que se corta.
+    Lo que no se pudo ubicar en la zona elegida va al final y se corta primero. De las
+    ``otras`` comunas solo se dice cuántas son.
     """
 
     def seccion(n: Novedad) -> str:
-        return SIN_REGION if por_region and not n[1].region else FUENTES[n[0]]
+        return aparte(intereses, n[1]) or FUENTES[n[0]]
 
     sin_fecha = datetime.max.replace(tzinfo=UTC)
-    orden = sorted(
-        novedades, key=lambda n: (seccion(n) == SIN_REGION, n[1].cierre or sin_fecha)
-    )
+    finales = ("", SIN_COMUNA, SIN_REGION)
+
+    def prioridad(n: Novedad) -> tuple[int, datetime]:
+        return finales.index(aparte(intereses, n[1])), n[1].cierre or sin_fecha
+
+    orden = sorted(novedades, key=prioridad)
     total = len(orden)
     titulo = f"Mapache: {total} {'novedad' if total == 1 else 'novedades'} para ti"
 
+    enlace = f": {url_web}" if url_web else ""
+
     def texto(van: list[Novedad]) -> str:
         partes = [titulo]
-        for nombre in (*FUENTES.values(), SIN_REGION):
+        for nombre in SECCIONES:
             avisos = [format_message(n[1]) for n in van if seccion(n) == nombre]
             if avisos:
                 partes += [f"— {nombre} —", *avisos]
         if faltan := total - len(van):
-            partes.append(f"y {faltan} más en Mapache" + (url_web and f": {url_web}"))
+            partes.append(f"y {faltan} más en Mapache{enlace}")
+        if otras:
+            partes.append(f"y {otras} en otras comunas de tus regiones{enlace}")
         return "\n\n".join([*partes, ATRIBUCION])
 
     caben = total
@@ -97,16 +112,20 @@ def _novedades(
     quien: Suscripcion,
     items: dict[str, list[ItemGuardado]],
     now: str,
-) -> list[Novedad]:
-    """Lo que entró desde la última vez y coincide con sus intereses."""
+) -> tuple[list[Novedad], int]:
+    """Lo que entró desde la última vez y coincide, y cuántas hay en otras comunas."""
     intereses = Intereses(**quien.filtros)
     desde = _desde(quien, now)
-    return [
+    nuevas = [
         (fuente, it)
         for fuente, coincide in filtros(cfg, intereses).items()
         for it in items[fuente]
-        if it.visto and it.visto > desde and en_region(intereses, it) and coincide(it)
+        if it.visto and it.visto > desde and coincide(it)
     ]
+    return (
+        [n for n in nuevas if en_region(intereses, n[1])],
+        sum(otra_comuna(intereses, it) for _, it in nuevas),
+    )
 
 
 def avisar_usuarios(
@@ -137,9 +156,10 @@ def avisar_usuarios(
     enviados = fallidos = bloqueados = 0
     for quien in suscritas:
         try:
-            if novedades := _novedades(cfg, quien, items, now):
-                por_region = bool(quien.filtros.get("regiones"))
-                texto = armar_mensaje(novedades, url_web, por_region)
+            novedades, otras = _novedades(cfg, quien, items, now)
+            if novedades:
+                intereses = Intereses(**quien.filtros)
+                texto = armar_mensaje(novedades, url_web, intereses, otras)
                 crear_notifier(quien.chat_id).send(texto)
                 enviados += 1
             marcar_avisado(conn, quien, now)

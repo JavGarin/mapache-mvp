@@ -362,3 +362,61 @@ def test_sin_region_elegida_no_hay_seccion_aparte(conn: Conn, bot: Telegram) -> 
     upsert_licitaciones(conn, [_lic("1-1-LE26", "Pintura escuela")], INGESTA)
     _correr(conn, bot)
     assert "Sin región informada" not in bot.enviados[0][1]
+
+
+def test_comunas_elegidas_acotan_el_aviso(conn: Conn, bot: Telegram) -> None:
+    maule = "Región del Maule"
+    zona = {"regiones": [maule], "comunas": {maule: ["Talca"]}}
+    _conectar(conn, ANA, "11", {**PINTURA, **zona})
+    upsert_compras_agiles(
+        conn,
+        [
+            _ca("2-1-COT26", "Pintura cerca"),
+            _ca("3-1-COT26", "Pintura lejos"),
+            _ca("4-1-COT26", "Pintura quizas"),
+            _ca("5-1-COT26", "Pintura perdida", region=""),
+        ],
+        INGESTA,
+    )
+    conn.execute("UPDATE items SET comuna = 'Talca' WHERE code = '2-1-COT26'")
+    conn.execute("UPDATE items SET comuna = 'Linares' WHERE code = '3-1-COT26'")
+    _correr(conn, bot)
+    texto = bot.enviados[0][1]
+    assert "Mapache: 3 novedades" in texto and "Pintura lejos" not in texto
+    partes = [
+        "Pintura cerca",
+        "— Sin comuna informada —",
+        "Pintura quizas",
+        "— Sin región informada —",
+        "Pintura perdida",
+    ]
+    assert [texto.index(p) for p in partes] == sorted(texto.index(p) for p in partes)
+    assert f"y 1 en otras comunas de tus regiones: {WEB}" in texto
+
+
+def test_solo_otras_comunas_no_envia_mensaje(conn: Conn, bot: Telegram) -> None:
+    maule = "Región del Maule"
+    zona = {"regiones": [maule], "comunas": {maule: ["Talca"]}}
+    _conectar(conn, ANA, "11", {**PINTURA, **zona})
+    lejos = [
+        _ca("3-1-COT26", "Pintura lejos"),
+        _ca("3-2-COT26", "Pintura fuera", region="Región de Tarapacá"),
+    ]
+    upsert_compras_agiles(conn, lejos, INGESTA)
+    conn.execute("UPDATE items SET comuna = 'Linares'")
+    assert _correr(conn, bot) == avisos.Resumen(enviados=0, fallidos=0)
+    assert _marca(conn, ANA) == CORRIDA
+
+
+def test_otras_comunas_caben_en_el_limite(conn: Conn, bot: Telegram) -> None:
+    maule = "Región del Maule"
+    zona = {"regiones": [maule], "comunas": {maule: ["Talca"]}}
+    _conectar(conn, ANA, "11", {**PINTURA, **zona})
+    compras = [_ca(f"2-{i}-COT26", f"Pintura {i} " + "x" * 200) for i in range(30)]
+    upsert_compras_agiles(conn, [*compras, _ca("3-1-COT26", "Pintura lejos")], INGESTA)
+    conn.execute("UPDATE items SET comuna = 'Talca'")
+    conn.execute("UPDATE items SET comuna = 'Linares' WHERE code = '3-1-COT26'")
+    _correr(conn, bot)
+    texto = bot.enviados[0][1]
+    assert len(texto) <= MAX_MSG_CHARS
+    assert "más en Mapache" in texto and "y 1 en otras comunas" in texto

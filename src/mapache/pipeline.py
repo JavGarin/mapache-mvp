@@ -32,8 +32,9 @@ from mapache.client import (
     ClientError,
     CuotaAgotada,
     Licitacion,
+    Ubicacion,
     fetch_active,
-    fetch_region,
+    fetch_ubicacion,
     parse_licitaciones,
 )
 from mapache.compra_agil import (
@@ -47,6 +48,7 @@ from mapache.compra_agil import (
     fetch_publicadas_desde,
 )
 from mapache.config import AppConfig
+from mapache.cuentas import regiones_elegidas
 from mapache.matcher import matches
 from mapache.notifier import Notifier, build_messages_with_lics
 from mapache.store import (
@@ -66,6 +68,7 @@ logger = logging.getLogger(__name__)
 
 CA_MAX_DETALLES = 20  # tope de consultas de detalle por corrida
 MAX_REGIONES = 100  # detalles v1 por corrida (aprobado por el usuario, 2026-12-29)
+PAUSA_DETALLES = 4.0  # segundos; con 1 s la v1 cortó en la consulta 15 (2026-12-29)
 MAX_FALLOS_REGION = 3  # seguidos: la API está caída, no es un caso suelto
 
 
@@ -105,28 +108,40 @@ def _completar_regiones(conn: Conn) -> None:
         logger.warning("Regiones sin completar: %s", type(exc).__name__)
 
 
+def _regiones_primero(conn: Conn) -> list[str]:
+    """Regiones de los usuarios; si no se pueden leer, se sigue sin prioridad."""
+    try:
+        return regiones_elegidas(conn)
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()  # Postgres rechaza todo lo demás tras un error
+        logger.warning("Regiones elegidas sin leer: %s", type(exc).__name__)
+        return []
+
+
 def consultar_regiones(
     conn: Conn,
     ticket: str,
     now_fn: Callable[[], str] = _utc_now_iso,
-    region_fn: Callable[[str, str], str | None] = fetch_region,
+    ubicacion_fn: Callable[[str, str], Ubicacion] = fetch_ubicacion,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Consulta la región de hasta ``MAX_REGIONES`` unidades que no la tienen.
+    """Consulta región y comuna de hasta ``MAX_REGIONES`` unidades que no las tienen.
 
-    Un detalle por unidad compradora sirve para todas sus licitaciones. Salta los que
+    Un detalle por unidad compradora sirve para todas sus licitaciones. Parte por las
+    regiones que eligieron los usuarios: es lo que van a filtrar. Salta los que
     fallan y se detiene con la cuota agotada o ``MAX_FALLOS_REGION`` fallos seguidos.
     Nunca detiene la corrida.
     """
-    guardadas = consultadas = fallos = 0
+    guardadas = con_comuna = consultadas = fallos = 0
     try:
-        codigos = pendientes_de_region(conn, now_fn(), MAX_REGIONES)
+        primero = _regiones_primero(conn)
+        codigos = pendientes_de_region(conn, now_fn(), MAX_REGIONES, primero)
         conn.commit()  # no dejar una transacción abierta durante las consultas
         for codigo in codigos:
-            sleep_fn(PAUSA_SOLICITUDES)
+            sleep_fn(PAUSA_DETALLES)
             consultadas += 1
             try:
-                region = region_fn(ticket, codigo)
+                lugar = ubicacion_fn(ticket, codigo)
             except CuotaAgotada as exc:
                 logger.warning("Regiones: %s", exc)
                 break
@@ -137,13 +152,18 @@ def consultar_regiones(
                     break
                 continue
             fallos = 0
-            if region:
-                guardar_region(conn, codigo, region)
-                guardadas += 1
+            guardar_region(conn, codigo, lugar.region, lugar.comuna)
+            guardadas += 1
+            con_comuna += bool(lugar.comuna)
     except Exception as exc:  # noqa: BLE001
         conn.rollback()  # Postgres rechaza todo lo demás tras un error
         logger.warning("Regiones sin consultar: %s", type(exc).__name__)
-    logger.info("Regiones: %d de %d consultas la traían.", guardadas, consultadas)
+    logger.info(
+        "Regiones: %d de %d consultas respondidas; %d con comuna.",
+        guardadas,
+        consultadas,
+        con_comuna,
+    )
     if guardadas:
         _completar_regiones(conn)
 

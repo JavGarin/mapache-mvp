@@ -291,7 +291,7 @@ def test_migracion_postgres_cubre_tablas_y_rls() -> None:
     for table in tablas.split():
         assert f"create table if not exists public.{table}" in sql
         assert f"alter table public.{table} enable row level security" in sql
-    for columna in ("organismo text", "region text", "monto_clp bigint"):
+    for columna in ("organismo text", "region text", "monto_clp bigint", "comuna text"):
         assert f"add column if not exists {columna}" in sql
 
 
@@ -498,7 +498,7 @@ def test_completar_regiones_aprende_de_otra_licitacion(db: sqlite3.Connection) -
     codigos = ("100-1-LE26", "100-2-LE26", "101-1-LE26")
     lics = [_lic(c, "Obra", "2026-11-05T18:00:00") for c in codigos]
     upsert_licitaciones(db, lics, now="2026-10-29T11:00:00+00:00")
-    guardar_region(db, "100-1-LE26", "Región del Maule")
+    guardar_region(db, "100-1-LE26", "Región del Maule", "Talca")
     assert completar_regiones(db) == 1
     assert _regiones(db) == {
         "100-1-LE26": "Región del Maule",
@@ -522,9 +522,99 @@ def test_pendientes_de_region_una_por_unidad_y_nuevas_primero(
         _lic("400-2-LE26", "Obra", "2026-11-05T18:00:00"),
     ]
     upsert_licitaciones(db, [*antes, *nuevas], now="2026-10-29T11:00:00+00:00")
-    guardar_region(db, "300-1-LE26", "Región del Maule")
+    guardar_region(db, "300-1-LE26", "Región del Maule", "Talca")
 
     primera, segunda = pendientes_de_region(db, AHORA_UTC, 10)
     assert primera.startswith("400-")
     assert segunda == "100-1-LE26"
     assert pendientes_de_region(db, AHORA_UTC, 1)[0].startswith("400-")
+
+
+ATACAMA = "Región de Atacama"
+
+
+def _obras(db: sqlite3.Connection, *codigos: str) -> None:
+    lics = [_lic(c, "Obra", "2026-11-05T18:00:00") for c in codigos]
+    upsert_licitaciones(db, lics, now="2026-10-29T11:00:00+00:00")
+
+
+def _comunas(db: sqlite3.Connection) -> dict[str, str | None]:
+    return dict(db.execute("SELECT code, comuna FROM items").fetchall())
+
+
+def test_la_comuna_se_hereda_en_la_unidad_y_en_ambas_fuentes(
+    db: sqlite3.Connection,
+) -> None:
+    _obras(db, "100-1-LE26", "100-2-LE26", "200-1-LE26")
+    _guardar_compras(db, ("100-1-COT26", ATACAMA), ("100-2-COT26", "Región del Maule"))
+    guardar_region(db, "100-1-LE26", ATACAMA, "Caldera")
+    completar_regiones(db)
+    assert _comunas(db) == {
+        "100-1-LE26": "Caldera",
+        "100-2-LE26": "Caldera",
+        "200-1-LE26": None,
+        "100-1-COT26": "Caldera",
+        "100-2-COT26": None,  # otra región: no puede ser esa comuna
+    }
+    (compra, _) = listar_abiertos(db, "compra_agil", now=AHORA_UTC).items
+    assert (compra.comuna, compra.datos) == ("Caldera", f"Caldera, {ATACAMA}")
+
+    _guardar_compras(db, ("100-1-COT26", ATACAMA))  # la ingesta siguiente la conserva
+    _obras(db, "100-1-LE26")
+    assert _comunas(db)["100-1-COT26"] == _comunas(db)["100-1-LE26"] == "Caldera"
+
+
+def test_unidad_con_dos_comunas_no_se_hereda(db: sqlite3.Connection) -> None:
+    _obras(db, "100-1-LE26", "100-2-LE26", "100-3-LE26")
+    guardar_region(db, "100-1-LE26", ATACAMA, "Caldera")
+    guardar_region(db, "100-2-LE26", ATACAMA, "Vallenar")
+    completar_regiones(db)
+    assert _comunas(db)["100-3-LE26"] is None
+
+
+def test_pendientes_primero_sin_region_y_luego_sin_comuna(
+    db: sqlite3.Connection,
+) -> None:
+    _obras(db, "100-1-LE26", "200-1-LE26", "300-1-LE26", "400-1-LE26")
+    db.execute("UPDATE items SET region = ? WHERE code LIKE '100-%'", (ATACAMA,))
+    guardar_region(db, "300-1-LE26", ATACAMA, "")  # consultada: no la informa
+    guardar_region(db, "400-1-LE26", ATACAMA, "Huasco")
+    assert pendientes_de_region(db, AHORA_UTC, 10) == ["200-1-LE26", "100-1-LE26"]
+
+
+def test_guardar_region_desconocida_no_borra_la_que_habia(
+    db: sqlite3.Connection,
+) -> None:
+    _obras(db, "100-1-LE26")
+    guardar_region(db, "100-1-LE26", ATACAMA, "")
+    guardar_region(db, "100-1-LE26", None, "Caldera")
+    assert _regiones(db) == {"100-1-LE26": ATACAMA}
+
+
+def test_base_local_anterior_recibe_la_comuna(tmp_path: Path) -> None:
+    ruta = tmp_path / "vieja.db"
+    with sqlite3.connect(ruta) as vieja:
+        vieja.execute(
+            "CREATE TABLE items (source TEXT, code TEXT, nombre TEXT, cierre TEXT, "
+            "url TEXT, first_seen_at TEXT, last_seen_at TEXT, "
+            "PRIMARY KEY (source, code))"
+        )
+    vieja.close()
+    conn = open_db(ruta)
+    assert conn.execute("SELECT comuna FROM items").fetchall() == []
+    conn.close()
+
+
+def test_pendientes_primero_las_regiones_de_los_usuarios(
+    db: sqlite3.Connection,
+) -> None:
+    _obras(db, "100-1-LE26", "200-1-LE26", "300-1-LE26")
+    db.execute("UPDATE items SET region = ? WHERE code LIKE '300-%'", (ATACAMA,))
+    db.execute("UPDATE items SET region = 'Región del Maule' WHERE code LIKE '100-%'")
+    sin_elegir = ["200-1-LE26", "100-1-LE26", "300-1-LE26"]
+    assert pendientes_de_region(db, AHORA_UTC, 10) == sin_elegir
+    assert pendientes_de_region(db, AHORA_UTC, 10, [ATACAMA, "Región X"]) == [
+        "300-1-LE26",
+        "200-1-LE26",
+        "100-1-LE26",
+    ]
