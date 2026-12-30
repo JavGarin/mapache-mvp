@@ -101,8 +101,8 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   - Orden: (1) código, tests y muestra, sin enviar; (2) el usuario crea la cuenta, los DNS
     en Vercel y el secreto en GitHub; (3) con su aprobación, migración, fusión y primer
     envío solo a él. Base: `avisos.py` (`_novedades`) con su propia marca de avisado.
-- [ ] **Botón "Descargar Excel"** (idea del usuario, 2026-12-30; después del correo): la lista
-  de sus intereses, desde la web. Propuesto así y no como adjunto: en el celular incomoda,
+- [ ] **Botón "Descargar Excel"** (pedido del usuario, 2026-12-30; sirve a F6): hecho en el
+  PR #35, falta fusionar. Va en la web y no como adjunto del correo: en el celular incomoda,
   puede caer en spam y las fechas de cierre envejecen.
 - [ ] **Corridas de Compra Ágil de día** (medido el 2026-12-30, por aprobar): sumar 12:17 y
   16:17 de lunes a viernes, solo publicaciones nuevas y avisos. Casi todo se publica entre
