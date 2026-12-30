@@ -28,6 +28,15 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   sin cuestionario ni fecha fija por ahora: él avisará el día final de la beta.
 - (2026-12-28) Los avisos por usuario (F5) van solo por Telegram; se descarta el correo.
 
+## Enfoque del producto (decisión del usuario, 2026-12-30)
+- Público: **primera venta**. Independientes y microempresas que nunca le han vendido al
+  Estado, o lo hacen rara vez. ChileCompra contó 55.470 inscritas sin actividad.
+- Idea: "Mapache te ayuda a hacer tu primera venta al Estado, cerca de ti". Simple, cercano
+  y honesto con lo que no sabe.
+- Hay más de 12 servicios parecidos en Chile. Ser gratis, avisar y filtrar por comuna ya no
+  diferencia. No se compite en IA ni en historial de precios.
+- Mapache crece por partes: cada mejora debe ayudar a la primera venta.
+
 ## Pendiente
 - [ ] **D2**: probar con un lector de pantalla real.
 - [x] **F4c Corridas puntuales**: pg_cron de Supabase dispara `run.yml` por
@@ -67,10 +76,13 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   20:17: 1 conectada, 1 aviso enviado, 0 fallidos.
 - [ ] **Filtro por comuna** (pedido de un invitado, aprobado por el usuario, 2026-12-30; sirve
   a F6): quien reparte necesita menos que la región. Usa la comuna de quien compra; la de
-  entrega no viene en los datos. Migración `20261230161901` aplicada; falta fusionar y revisar
-  la primera corrida: 1.181 unidades por consultar, unos 6 días si la v1 no corta con 429; van
+  entrega no viene en los datos. Migración `20261230161901` aplicada y PR #32 fusionado; falta
+  revisar la primera corrida: 1.181 unidades por consultar, unos 6 días si la v1 no corta con 429; van
   primero las regiones que eligieron los usuarios. Decisión del usuario (2026-12-30): otras
   comunas de la región no se ocultan, van plegadas al final.
+- [ ] **"Cierra pronto" y "Nueva"** (aprobado por el usuario, 2026-12-30; sirve a F6): la
+  tarjeta dice cuántas horas quedan si faltan menos de 48, y marca lo que entró desde la
+  última visita. Sin llamadas nuevas a la API ni escrituras en Supabase.
 - [ ] **Canal de avisos sin Telegram**: un invitado no usa Telegram. Preguntarle qué usa a
   diario; después decide el usuario (el correo se descartó el
   2026-12-28). Avisos por WhatsApp: su API se paga, no antes de tener ingresos.
@@ -81,7 +93,10 @@ Por fases: no empezar una fase F sin aprobar la anterior.
 
 ## Backlog
 - Consultas `q` en API v2.
-- Ideas del 2026-12-30, sin aprobar: botón "Enviar por WhatsApp" (enlace `wa.me`, gratis) y
-  etiqueta "Nueva" en lo que entró desde la última visita.
+- Ideas del 2026-12-30, sin aprobar, en este orden: guía corta de primera venta; botón
+  "Enviar por WhatsApp" (enlace `wa.me`, gratis); más corridas de Compra Ágil al día
+  (medir antes cuota y egress).
+- Por investigar: sacar la comuna de entrega de la dirección en el detalle v2 (`entrega`).
+  Cuesta una consulta por compra.
 - Detalle masivo de cotizaciones.
 - E2 (avisos por perfil): va en F5.

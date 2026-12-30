@@ -382,7 +382,7 @@ class ItemGuardado:
     datos: str = ""  # "organismo · comuna, región · $monto"; vacío si no hay
     region: str | None = None
     monto_clp: int | None = None
-    visto: datetime | None = None  # primera ingesta; solo al pedir ``desde``
+    visto: datetime | None = None  # primera ingesta; con ``desde`` o ``recientes``
     comuna: str | None = None  # de quien compra; vacía o nula si no se sabe
 
 
@@ -408,7 +408,11 @@ def marca_ingesta(conn: Conn) -> tuple[tuple[str, str], ...]:
 
 
 def listar_abiertos(
-    conn: Conn, source: str, now: str, desde: str | None = None
+    conn: Conn,
+    source: str,
+    now: str,
+    desde: str | None = None,
+    recientes: str | None = None,
 ) -> Catalogo:
     """Devuelve los ítems sin cerrar de ``source``, por cierre (sin fecha al final).
 
@@ -419,16 +423,19 @@ def listar_abiertos(
     Args:
         now: Instante actual en ISO UTC.
         desde: Solo lo que entró a la base después de este instante, en ISO UTC.
+        recientes: Trae todo, pero ``visto`` solo en lo que entró después (egress).
     """
     (ultimo,) = conn.execute(
         _sql(conn, "SELECT MAX(last_seen_at) FROM items WHERE source = ?"), (source,)
     ).fetchone()
+    corte = desde or recientes
+    visto = "CASE WHEN first_seen_at > ? THEN first_seen_at END" if corte else "NULL"
     query = (
         "SELECT code, nombre, cierre, organismo, region, monto_clp, comuna, "
-        f"{'first_seen_at' if desde else 'NULL'} FROM items "
+        f"{visto} FROM items "
         "WHERE source = ? AND (cierre IS NULL OR cierre > ?)"
     )
-    params = [source, now]
+    params = [corte, source, now] if corte else [source, now]
     if source == "licitacion":
         query += " AND last_seen_at = ?"
         params.append(ultimo)

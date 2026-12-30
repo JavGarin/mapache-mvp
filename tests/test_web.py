@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -112,7 +112,7 @@ def test_format_cierre_info_cases() -> None:
         datetime(2026, 10, 29, 18, tzinfo=TZ_SANTIAGO), now_dt=fixed_now
     )
     assert res_hoy["cierre_fmt"] == "29 oct 2026, 18:00"
-    assert res_hoy["relative"] == "cierra hoy"
+    assert res_hoy["relative"] == "cierra en 6 h"
     assert res_hoy["is_closed"] is False
     assert res_hoy["is_urgent"] is True
 
@@ -121,7 +121,7 @@ def test_format_cierre_info_cases() -> None:
         datetime(2026, 10, 30, 10, tzinfo=TZ_SANTIAGO), now_dt=fixed_now
     )
     assert res_manana["cierre_fmt"] == "30 oct 2026, 10:00"
-    assert res_manana["relative"] == "cierra mañana"
+    assert res_manana["relative"] == "cierra en 22 h"
     assert res_manana["is_closed"] is False
     assert res_manana["is_urgent"] is True  # 22 horas de diferencia (< 24 h)
 
@@ -147,6 +147,52 @@ def test_format_cierre_info_cases() -> None:
     )
     assert res_cerrada["relative"] == "cerrada"
     assert res_cerrada["is_closed"] is True
+
+
+@pytest.mark.parametrize(
+    ("falta", "relative", "urgente"),
+    [
+        (timedelta(0), "cierra en menos de 1 h", True),
+        (timedelta(minutes=59), "cierra en menos de 1 h", True),
+        (timedelta(hours=1), "cierra en 1 h", True),
+        (timedelta(hours=23, minutes=59), "cierra en 23 h", True),
+        (timedelta(hours=24), "cierra en 24 h", False),
+        (timedelta(hours=47, minutes=59), "cierra en 47 h", False),
+        (timedelta(hours=48), "en 2 días", False),
+        (timedelta(seconds=-1), "cerrada", False),
+    ],
+)
+def test_format_cierre_info_en_horas_si_faltan_menos_de_48(
+    falta: timedelta, relative: str, urgente: bool
+) -> None:
+    """Horas completas que quedan, sin redondear hacia arriba."""
+    info = format_cierre_info(AHORA + falta, now_dt=AHORA)
+    assert (info["relative"], info["is_urgent"]) == (relative, urgente)
+
+
+def test_search_dice_cuando_entro_lo_reciente(
+    connect_mock: MagicMock, db_path: Path
+) -> None:
+    """Con ``visto`` y ``marca`` el navegador sabe qué entró tras la última visita."""
+    vieja = "2026-10-20T11:00:00+00:00"
+    with closing(open_db(db_path)) as conn, conn:
+        conn.execute(
+            "UPDATE items SET first_seen_at = ? WHERE code = 'L-FUTURA'", (vieja,)
+        )
+
+    lic = _buscar()["licitaciones"]
+
+    sync_ms = int(datetime.fromisoformat(SYNC).timestamp() * 1000)
+    assert lic["marca"] == sync_ms
+    vistos = {it["code"]: it["visto"] for it in lic["items"]}
+    assert vistos["L-HOY"] == sync_ms
+    assert vistos["L-FUTURA"] is None  # más de 3 días: no se lee la fecha
+
+
+def test_marca_nueva_con_texto_y_sin_guardar_en_la_base() -> None:
+    html = TestClient(app).get("/").text
+    assert '<span class="nueva">Nueva</span> ' in html
+    assert "localStorage.setItem(CLAVE_VISITA" in html
 
 
 @pytest.mark.parametrize(
