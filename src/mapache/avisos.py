@@ -24,7 +24,14 @@ from mapache.cuentas import (
     listar_suscripciones,
     marcar_avisado,
 )
-from mapache.intereses import Intereses, en_region, filtros
+from mapache.intereses import (
+    SIN_COMUNA,
+    SIN_REGION,
+    Intereses,
+    aparte,
+    en_region,
+    filtros,
+)
 from mapache.notifier import (
     ATRIBUCION,
     MAX_MSG_CHARS,
@@ -39,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 HORAS_MAXIMO = 48  # tras una pausa larga, no se avisa todo lo acumulado
 FUENTES = {"licitacion": "Licitaciones", "compra_agil": "Compra Ágil"}
-SIN_REGION = "Sin región informada"
+SECCIONES = (*FUENTES.values(), SIN_COMUNA, SIN_REGION)  # en este orden
 
 Novedad = tuple[str, ItemGuardado]  # (fuente, ítem)
 
@@ -51,28 +58,28 @@ class Resumen(NamedTuple):
     fallidos: int
 
 
-def armar_mensaje(
-    novedades: list[Novedad], url_web: str, por_region: bool = False
-) -> str:
+def armar_mensaje(novedades: list[Novedad], url_web: str, intereses: Intereses) -> str:
     """Un solo mensaje, por fuente. Si no caben todas, van las que cierran antes.
 
-    Con ``por_region`` (la persona eligió regiones), lo que no la informa va al final y
-    es lo primero que se corta.
+    Lo que no se pudo ubicar en la zona elegida va al final y se corta primero.
     """
 
     def seccion(n: Novedad) -> str:
-        return SIN_REGION if por_region and not n[1].region else FUENTES[n[0]]
+        return aparte(intereses, n[1]) or FUENTES[n[0]]
 
     sin_fecha = datetime.max.replace(tzinfo=UTC)
-    orden = sorted(
-        novedades, key=lambda n: (seccion(n) == SIN_REGION, n[1].cierre or sin_fecha)
-    )
+    finales = ("", SIN_COMUNA, SIN_REGION)
+
+    def prioridad(n: Novedad) -> tuple[int, datetime]:
+        return finales.index(aparte(intereses, n[1])), n[1].cierre or sin_fecha
+
+    orden = sorted(novedades, key=prioridad)
     total = len(orden)
     titulo = f"Mapache: {total} {'novedad' if total == 1 else 'novedades'} para ti"
 
     def texto(van: list[Novedad]) -> str:
         partes = [titulo]
-        for nombre in (*FUENTES.values(), SIN_REGION):
+        for nombre in SECCIONES:
             avisos = [format_message(n[1]) for n in van if seccion(n) == nombre]
             if avisos:
                 partes += [f"— {nombre} —", *avisos]
@@ -138,8 +145,7 @@ def avisar_usuarios(
     for quien in suscritas:
         try:
             if novedades := _novedades(cfg, quien, items, now):
-                por_region = bool(quien.filtros.get("regiones"))
-                texto = armar_mensaje(novedades, url_web, por_region)
+                texto = armar_mensaje(novedades, url_web, Intereses(**quien.filtros))
                 crear_notifier(quien.chat_id).send(texto)
                 enviados += 1
             marcar_avisado(conn, quien, now)

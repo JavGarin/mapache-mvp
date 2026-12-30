@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 import mapache.__main__ as cli
 import mapache.web as web
+from mapache.client import Ubicacion
 from mapache.notifier import ATRIBUCION
 from mapache.store import open_db
 
@@ -84,14 +85,14 @@ def test_humo_bot_y_web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         partial(cli.notificar_compra_agil, sleep_fn=lambda _: None),
     )
 
-    region = MagicMock(return_value="Región del Maule")
+    ubicacion = MagicMock(return_value=Ubicacion("Región del Maule", "Talca"))
     monkeypatch.setattr(
         cli,
         "consultar_regiones",
         partial(
             cli.consultar_regiones,
             now_fn=lambda: AHORA,
-            region_fn=region,
+            ubicacion_fn=ubicacion,
             sleep_fn=lambda _: None,
         ),
     )

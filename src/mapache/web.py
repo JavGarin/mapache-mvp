@@ -34,6 +34,7 @@ from mapache.login import (
     pagina_login,
 )
 from mapache.login import router as login_router
+from mapache.matcher import normalize
 from mapache.mis_datos import anotar_busqueda, nombre_bot
 from mapache.mis_datos import router as mis_datos_router
 from mapache.store import (
@@ -366,6 +367,8 @@ _HTML_STYLE = """
       font-weight: 600; color: var(--text-muted);
     }
     #region { margin-bottom: 12px; }
+    #comunas:empty { display: none; }
+    #comunas fieldset + fieldset { margin-top: 16px; }
     .filtro { display: grid; gap: 6px; margin-bottom: 12px; }
     .error-box {
       display: none; background: var(--error-bg); color: var(--error-text);
@@ -598,13 +601,15 @@ _HTML_BODY = """\
     <section id="resultados" hidden>
       <h2 class="sr-only">Resultados</h2>
       <details id="region" class="sub">
-        <summary>Región: <span id="regionResumen">Todas</span></summary>
+        <summary>Región y comuna: <span id="regionResumen">Todas</span></summary>
         <fieldset>
           <legend>Marca una o varias (ninguna = todas)</legend>
           <div id="regiones" class="opciones"></div>
         </fieldset>
-        <p class="muted">Es la región de quien compra; la obra o el servicio puede
-          estar en otra. Lo que no informa región se muestra al final.</p>
+        <div id="comunas"></div>
+        <p class="muted">Es la región y la comuna de quien compra; la entrega, la obra
+          o el servicio puede ser en otra. Lo que no las informa se muestra al
+          final.</p>
       </details>
       <div class="tabs" role="group" aria-label="Fuente">
         <button type="button" class="tab-btn" id="tabLic" aria-pressed="true"
@@ -617,7 +622,7 @@ _HTML_BODY = """\
 
       <div class="filtro">
         <label for="filterInput" id="filterLabel">Filtrar por título,
-          código o región</label>
+          código, región o comuna</label>
         <input type="text" id="filterInput" class="campo" autocomplete="off"
                oninput="filterList()">
         <p id="filtrados" class="muted" role="status"></p>
@@ -731,9 +736,15 @@ _HTML_SCRIPT = """\
         return Array.isArray(v)
           ? v.filter(function(x) { return typeof x === 'string'; }) : [];
       }
+      var comunas = {};
+      lista(d.regiones).forEach(function(r) {
+        var elegidas = lista((d.comunas || {})[r]);
+        if (elegidas.length) comunas[r] = elegidas;
+      });
       return {
         rubros: lista(d.rubros), incluir: lista(d.incluir),
         excluir: lista(d.excluir), regiones: lista(d.regiones),
+        comunas: comunas,
         monto_min: Number.isSafeInteger(d.monto_min) && d.monto_min > 0
           ? d.monto_min : 0,
         empresa: typeof d.empresa === 'string' ? d.empresa : ''
@@ -857,8 +868,16 @@ _HTML_SCRIPT = """\
       renderResumen();
     }
 
-    // La regi\u00f3n filtra lo ya recibido: no vuelve a buscar.
+    // La zona filtra lo ya recibido: no vuelve a buscar.
     function cambioRegion() {
+      Object.keys(intereses.comunas).forEach(function(r) {
+        if (intereses.regiones.indexOf(r) < 0) delete intereses.comunas[r];
+      });
+      pintarComunas();
+      cambioComuna();
+    }
+
+    function cambioComuna() {
       guardarCambio();
       pintarRegion();
     }
@@ -871,7 +890,7 @@ _HTML_SCRIPT = """\
 
     function limpiar() {
       intereses = {
-        rubros: [], incluir: [], excluir: [], regiones: [], monto_min: 0,
+        rubros: [], incluir: [], excluir: [], regiones: [], comunas: {}, monto_min: 0,
         empresa: intereses.empresa
       };
       document.querySelectorAll('#interesesForm input').forEach(function(el) {
@@ -882,6 +901,7 @@ _HTML_SCRIPT = """\
       document.querySelectorAll('#regiones input').forEach(function(el) {
         el.checked = false;
       });
+      pintarComunas();
       renderChips('incluir');
       renderChips('excluir');
       cambio();
@@ -900,24 +920,56 @@ _HTML_SCRIPT = """\
         : GUIA;
     }
 
-    function renderOpciones(id, nombres, campo, alCambiar) {
-      var el = $(id);
+    // ``donde()[campo]`` es lo elegido. Funci\u00f3n: ``limpiar`` cambia el objeto.
+    function deIntereses() { return intereses; }
+
+    function renderOpciones(el, nombres, donde, campo, alCambiar) {
       el.textContent = '';
       nombres.forEach(function(nombre) {
         var label = document.createElement('label');
         var input = document.createElement('input');
         input.type = 'checkbox';
-        input.checked = intereses[campo].indexOf(nombre) >= 0;
+        input.checked = (donde()[campo] || []).indexOf(nombre) >= 0;
         input.onchange = function() {
-          intereses[campo] = intereses[campo].filter(function(x) {
+          donde()[campo] = (donde()[campo] || []).filter(function(x) {
             return x !== nombre;
           });
-          if (input.checked) intereses[campo].push(nombre);
+          if (input.checked) donde()[campo].push(nombre);
           alCambiar();
         };
         label.appendChild(input);
         label.appendChild(document.createTextNode(nombre));
         el.appendChild(label);
+      });
+    }
+
+    function nombreCorto(region) {
+      return region.replace(/^Regi\u00f3n (del |de )?/, '');  // "Maule"
+    }
+
+    // Un grupo de comunas por cada regi\u00f3n elegida.
+    function pintarComunas() {
+      var el = $('comunas');
+      el.textContent = '';
+      if (!opciones) return;
+      intereses.regiones.forEach(function(region) {
+        var nombres = (opciones.comunas[region] || []).slice();
+        (intereses.comunas[region] || []).forEach(function(c) {
+          if (nombres.indexOf(c) < 0) nombres.push(c);  // hoy no tiene nada abierto
+        });
+        if (!nombres.length) return;
+        var grupo = document.createElement('fieldset');
+        var titulo = document.createElement('legend');
+        var lista = document.createElement('div');
+        titulo.textContent = 'Comunas de ' + nombreCorto(region) +
+          ' (ninguna = todas)';
+        lista.className = 'opciones';
+        renderOpciones(lista, nombres, function() {
+          return intereses.comunas;
+        }, region, cambioComuna);
+        grupo.appendChild(titulo);
+        grupo.appendChild(lista);
+        el.appendChild(grupo);
       });
     }
 
@@ -1077,12 +1129,13 @@ _HTML_SCRIPT = """\
       intereses.rubros = intereses.rubros.filter(function(r) {
         return opciones.rubros.indexOf(r) >= 0;
       });
-      renderOpciones('rubros', opciones.rubros, 'rubros', cambio);
+      renderOpciones($('rubros'), opciones.rubros, deIntereses, 'rubros', cambio);
       var regiones = opciones.regiones.slice();
       intereses.regiones.forEach(function(r) {
         if (regiones.indexOf(r) < 0) regiones.push(r);
       });
-      renderOpciones('regiones', regiones, 'regiones', cambioRegion);
+      renderOpciones($('regiones'), regiones, deIntereses, 'regiones', cambioRegion);
+      pintarComunas();
       renderResumen();
     }
 
@@ -1166,23 +1219,47 @@ _HTML_SCRIPT = """\
       pintarRegion();
     }
 
+    // Misma regla que ``en_region`` y ``aparte`` en intereses.py.
+    function comunasDe(it) { return intereses.comunas[it.region] || []; }
+
+    function palabras(s) {
+      return ' ' + sinTildes(s).replace(/[^\\w\\s]/g, ' ').trim()
+        .replace(/\\s+/g, ' ') + ' ';
+    }
+
+    // Compra una comuna elegida, o el t\u00edtulo la nombra.
+    function enComunas(it) {
+      var titulo = palabras(it.nombre);
+      return comunasDe(it).some(function(c) {
+        c = palabras(c);
+        return c === palabras(it.comuna) || titulo.includes(c);
+      });
+    }
+
     function deRegion(items) {
       var elegidas = intereses.regiones;
       if (!elegidas.length) return items;
       return items.filter(function(it) {
-        return !it.region || elegidas.indexOf(it.region) >= 0;
+        if (!it.region) return true;
+        if (elegidas.indexOf(it.region) < 0) return false;
+        return !comunasDe(it).length || !it.comuna || enComunas(it);
       });
     }
 
-    // Sin dato de regi\u00f3n y con una elegida: va al final, en su propio grupo.
-    function esAparte(it) { return !it.region && intereses.regiones.length > 0; }
+    // No se pudo ubicar en la zona elegida: va al final, en su propio grupo.
+    function esAparte(it) {
+      if (!intereses.regiones.length) return '';
+      if (!it.region) return 'sin_region';
+      return comunasDe(it).length && !it.comuna && !enComunas(it) ? 'sin_comuna' : '';
+    }
 
     function pintarRegion() {
       var elegidas = intereses.regiones;
       var lic = deRegion(rawLic).length;
       var ca = deRegion(rawCA).length;
       $('regionResumen').textContent = elegidas.map(function(r) {
-        return r.replace(/^Regi\u00f3n (del |de )?/, '');  // "Maule"
+        var comunas = intereses.comunas[r] || [];
+        return nombreCorto(r) + (comunas.length ? ' (' + comunas.join(', ') + ')' : '');
       }).join(', ') || 'Todas';
       $('badgeLic').textContent = lic;
       $('badgeCA').textContent = ca;
@@ -1192,8 +1269,8 @@ _HTML_SCRIPT = """\
       $('conteo').textContent = (lic - licAparte) + ' de ' + totales.lic +
         ' licitaciones y ' + (ca - caAparte) + ' de ' + totales.ca +
         ' Compras \u00c1giles coinciden con tus intereses' +
-        (elegidas.length ? ' en la regi\u00f3n elegida' : '') +
-        (aparte ? ', y ' + aparte + ' m\u00e1s sin regi\u00f3n informada.' : '.');
+        (elegidas.length ? ' en la zona elegida' : '') +
+        (aparte ? ', y ' + aparte + ' m\u00e1s sin ubicaci\u00f3n informada.' : '.');
       pintarVer(lic + ca ? 'Ver ' + (lic + ca) +
         (lic + ca === 1 ? ' resultado' : ' resultados')
         : 'Sin resultados. Ver opciones');
@@ -1240,8 +1317,8 @@ _HTML_SCRIPT = """\
         $(t === 'lic' ? 'paneLC' : 'paneCA').hidden = t !== tab;
       });
       $('filterLabel').textContent = tab === 'ca'
-        ? 'Filtrar por título, código, organismo o región'
-        : 'Filtrar por título, código o región';
+        ? 'Filtrar por título, código, organismo, región o comuna'
+        : 'Filtrar por título, código, región o comuna';
       filterList();
     }
 
@@ -1329,7 +1406,7 @@ _HTML_SCRIPT = """\
     var GRUPOS = [
       ['hoy', 'Cierran hoy'], ['semana', 'Pr\u00f3ximos 7 d\u00edas'],
       ['despues', 'M\u00e1s adelante'], ['sin_fecha', 'Sin fecha de cierre'],
-      ['sin_region', 'Sin región informada']
+      ['sin_comuna', 'Sin comuna informada'], ['sin_region', 'Sin región informada']
     ];
 
     function pintarLista(id, todos, visibles, q, vacio, html) {
@@ -1338,7 +1415,7 @@ _HTML_SCRIPT = """\
       $(id).innerHTML = visibles.length
         ? GRUPOS.map(function(g) {
             var deGrupo = visibles.filter(function(it) {
-              return (esAparte(it) ? 'sin_region' : it.grupo) === g[0];
+              return (esAparte(it) || it.grupo) === g[0];
             });
             return deGrupo.length ? '<h3 class="grupo">' + g[1] +
               ' <span class="muted">(' + deGrupo.length + ')</span></h3>' +
@@ -1358,7 +1435,7 @@ _HTML_SCRIPT = """\
                sinTildes(it.code).includes(q);
       });
       pintarLista('resultsLic', lista, visibles, q, (rawLic.length
-        ? 'No hay licitaciones en la regi\u00f3n elegida.'
+        ? 'No hay licitaciones en la zona elegida.'
         : 'Hoy no hay licitaciones abiertas para tus intereses.') +
         salidaHtml('ca', 'Compra \u00c1gil', deRegion(rawCA).length), function(it) {
           return tarjetaHtml('licitacion', it, it.url, 'Copiar enlace', it.url);
@@ -1373,7 +1450,7 @@ _HTML_SCRIPT = """\
                sinTildes(it.code).includes(q);
       });
       pintarLista('resultsCA', lista, visibles, q, (rawCA.length
-        ? 'No hay Compras \u00c1giles en la regi\u00f3n elegida.'
+        ? 'No hay Compras \u00c1giles en la zona elegida.'
         : 'Hoy no hay Compras \u00c1giles abiertas para tus intereses.') +
         salidaHtml('lic', 'Licitaciones', deRegion(rawLic).length), function(it) {
           return tarjetaHtml(
@@ -1508,6 +1585,7 @@ def _resultado(
                     "url": it.url,
                     "datos": it.datos,
                     "region": it.region,
+                    "comuna": it.comuna,
                     "cierre_fmt": info["cierre_fmt"],
                     "relative": info["relative"],
                     "is_urgent": info["is_urgent"],
@@ -1546,15 +1624,23 @@ def _leer_catalogos() -> dict[str, Catalogo]:
 
 
 @app.get("/api/opciones", dependencies=[Depends(exigir_usuario)])
-def opciones() -> dict[str, list[str]]:
-    """Rubros sugeridos y regiones presentes en lo abierto."""
+def opciones() -> dict[str, Any]:
+    """Rubros sugeridos, y regiones y comunas presentes en lo abierto."""
     cfg = _leer_config()
     catalogos = _leer_catalogos().values()
+    comunas: dict[str, dict[str, str]] = {}
+    for cat in catalogos:
+        for it in cat.items:
+            if it.region and it.comuna:
+                # "Diego De Almagro" y "Diego de Almagro" son una sola opción.
+                de_region = comunas.setdefault(it.region, {})
+                de_region.setdefault(normalize(it.comuna), it.comuna)
     return {
         "rubros": [p.nombre for p in cfg.perfiles],
         "regiones": sorted(
             {it.region for cat in catalogos for it in cat.items if it.region}
         ),
+        "comunas": {r: [c for _, c in sorted(cs.items())] for r, cs in comunas.items()},
     }
 
 

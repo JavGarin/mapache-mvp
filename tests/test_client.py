@@ -12,7 +12,7 @@ from mapache.client import (
     ClientError,
     CuotaAgotada,
     fetch_active,
-    fetch_region,
+    fetch_ubicacion,
     parse_licitaciones,
 )
 
@@ -291,14 +291,17 @@ def test_fetch_active_4xx_no_filtra_ticket_del_cuerpo() -> None:
 # --- Región por detalle -----------------------------------------------------
 
 
-def _detalle(region: object, status: int = 200) -> MagicMock:
+def _detalle(region: object, status: int = 200, **comprador: object) -> MagicMock:
     """Sesión que responde un detalle con la estructura real (2026-12-29)."""
     resp = MagicMock(spec=requests.Response, status_code=status, text="")
     if status >= 500:
         resp.raise_for_status.side_effect = requests.HTTPError(response=resp)
     resp.json.return_value = {
         "Listado": [
-            {"CodigoExterno": "1-1-LE26", "Comprador": {"RegionUnidad": region}}
+            {
+                "CodigoExterno": "1-1-LE26",
+                "Comprador": {"RegionUnidad": region, **comprador},
+            }
         ]
     }
     return MagicMock(get=MagicMock(return_value=resp))
@@ -317,43 +320,59 @@ def _detalle(region: object, status: int = 200) -> MagicMock:
         (None, None),
     ],
 )
-def test_fetch_region_usa_la_escritura_de_compra_agil(
+def test_fetch_ubicacion_usa_la_escritura_de_compra_agil(
     recibida: str | None, esperada: str | None
 ) -> None:
     http = _detalle(recibida)
-    assert fetch_region("t", "1-1-LE26", session=http) == esperada
+    assert fetch_ubicacion("t", "1-1-LE26", session=http).region == esperada
     assert http.get.call_args.kwargs["params"] == {"codigo": "1-1-LE26", "ticket": "t"}
 
 
-def test_fetch_region_desconocida_se_registra_y_no_se_usa(
+def test_fetch_ubicacion_desconocida_se_registra_y_no_se_usa(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    assert fetch_region("t", "1-1-LE26", session=_detalle("Región Nueva")) is None
+    http = _detalle("Región Nueva")
+    assert fetch_ubicacion("t", "1-1-LE26", session=http).region is None
     assert "Región Nueva" in caplog.text
     assert len(REGIONES) == 16
 
 
-def test_fetch_region_no_reintenta_ni_muestra_el_ticket(
+def test_fetch_ubicacion_no_reintenta_ni_muestra_el_ticket(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     http = _detalle("", status=500)
     with pytest.raises(ClientError) as exc:
-        fetch_region("secreto", "1-1-LE26", session=http)
+        fetch_ubicacion("secreto", "1-1-LE26", session=http)
     assert http.get.call_count == 1
     http.get.side_effect = requests.Timeout("...&ticket=secreto")
     with pytest.raises(ClientError) as otra:
-        fetch_region("secreto", "1-1-LE26", session=http)
+        fetch_ubicacion("secreto", "1-1-LE26", session=http)
     assert "secreto" not in f"{exc.value} {otra.value} {caplog.text}"
 
 
-def test_fetch_region_distingue_la_cuota() -> None:
+def test_fetch_ubicacion_distingue_la_cuota() -> None:
     with pytest.raises(CuotaAgotada):
-        fetch_region("t", "1-1-LE26", session=_detalle("", status=429))
+        fetch_ubicacion("t", "1-1-LE26", session=_detalle("", status=429))
 
 
 @pytest.mark.parametrize("cuerpo", [[], {}, {"Listado": []}, {"Listado": [{}]}])
-def test_fetch_region_estructura_inesperada(cuerpo: object) -> None:
+def test_fetch_ubicacion_estructura_inesperada(cuerpo: object) -> None:
     http = _detalle("")
     http.get.return_value.json.return_value = cuerpo
     with pytest.raises(ClientError, match="Estructura inesperada"):
-        fetch_region("t", "1-1-LE26", session=http)
+        fetch_ubicacion("t", "1-1-LE26", session=http)
+
+
+@pytest.mark.parametrize(
+    ("comprador", "esperada"),
+    [
+        ({"ComunaUnidad": " Tierra  Amarilla "}, "Tierra Amarilla"),
+        ({"ComunaUnidad": ""}, ""),  # visto el 2026-12-30: una de 12 no la trae
+        ({"ComunaUnidad": None}, ""),
+        ({}, ""),
+    ],
+)
+def test_fetch_ubicacion_trae_la_comuna(comprador: dict, esperada: str) -> None:
+    http = _detalle("Región de Atacama ", **comprador)
+    ubicacion = fetch_ubicacion("t", "1-1-LE26", session=http)
+    assert ubicacion == ("Región de Atacama", esperada)

@@ -13,20 +13,28 @@ from mapache.store import ItemGuardado
 
 Texto = Annotated[str, Field(max_length=80)]
 Lista = Annotated[list[Texto], Field(max_length=50)]
+Comunas = Annotated[list[Texto], Field(max_length=60)]  # la Metropolitana tiene 52
 Filtro = Callable[[ItemGuardado], str | None]
+
+# Secciones de lo que no se puede ubicar en la zona elegida.
+SIN_COMUNA = "Sin comuna informada"
+SIN_REGION = "Sin región informada"
 
 
 class Intereses(BaseModel):
     """Lo que el usuario quiere ver. El monto vale solo para Compra Ágil.
 
-    ``regiones`` se guarda, pero en la web filtra el navegador (``en_region``, en los
-    avisos): cambiarla no consulta nada.
+    ``regiones`` y ``comunas`` se guardan, pero en la web filtra el navegador
+    (``en_region``, en los avisos): cambiarlas no consulta nada. Si cambia la regla,
+    cambiarla también en ``web.py``.
     """
 
     rubros: Lista = []
     incluir: Lista = []
     excluir: Lista = []
     regiones: Lista = []
+    # Región → comunas elegidas; sin comunas, la región completa.
+    comunas: Annotated[dict[Texto, Comunas], Field(max_length=20)] = {}
     monto_min: int = Field(default=0, ge=0)
 
 
@@ -65,6 +73,30 @@ def filtros(cfg: AppConfig, intereses: Intereses) -> dict[str, Filtro]:
     }
 
 
+def _en_comunas(elegidas: list[str], it: ItemGuardado) -> bool:
+    """Si compra una comuna elegida, o el título la nombra (quizás se entrega ahí)."""
+    titulo = f" {normalize(it.nombre)} "
+    comuna = normalize(it.comuna or "")
+    return any(c == comuna or f" {c} " in titulo for c in map(normalize, elegidas))
+
+
 def en_region(intereses: Intereses, it: ItemGuardado) -> bool:
-    """Si va en sus resultados. Lo que no informa región va siempre, aparte."""
-    return not (intereses.regiones and it.region) or it.region in intereses.regiones
+    """Si va en sus resultados. Lo que no informa región o comuna va siempre, aparte."""
+    if not (intereses.regiones and it.region):
+        return True
+    if it.region not in intereses.regiones:
+        return False
+    elegidas = intereses.comunas.get(it.region)
+    return not (elegidas and it.comuna) or _en_comunas(elegidas, it)
+
+
+def aparte(intereses: Intereses, it: ItemGuardado) -> str:
+    """Sección final de lo que no se pudo ubicar en la zona; vacío si se ubicó."""
+    if not intereses.regiones:
+        return ""
+    if not it.region:
+        return SIN_REGION
+    elegidas = intereses.comunas.get(it.region)
+    if elegidas and not it.comuna and not _en_comunas(elegidas, it):
+        return SIN_COMUNA
+    return ""

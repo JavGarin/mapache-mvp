@@ -65,6 +65,12 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   persona y corrida, marca "avisado hasta" por usuario. Migración `20261229205748` aplicada
   y bot conectado a la web. Probado con el usuario en Telegram real y en la corrida de las
   20:17: 1 conectada, 1 aviso enviado, 0 fallidos.
+- [ ] **Filtro por comuna** (pedido de un invitado, aprobado por el usuario, 2026-12-30; sirve
+  a F6): quien reparte necesita menos que la región. Usa la comuna de quien compra; la de
+  entrega no viene en los datos. Falta aplicar la migración `comuna`, fusionar y revisar la
+  primera corrida: 1.182 unidades por consultar, unos 6 días si la v1 no corta con 429.
+- [ ] **Canal de avisos sin Telegram**: un invitado no usa Telegram. Preguntarle qué usa a
+  diario; después decide el usuario (el correo se descartó el 2026-12-28).
 - [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas. La app de Google
   está en prueba: cada invitado se agrega también como usuario de prueba en Google Cloud.
   Antes de llegar a 10, pasarla a producción.

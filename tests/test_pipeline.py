@@ -8,11 +8,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mapache.__main__ import main
-from mapache.client import ClientError, CuotaAgotada, Licitacion
+from mapache.client import ClientError, CuotaAgotada, Licitacion, Ubicacion
 from mapache.compra_agil import CompraAgil
 from mapache.config import AppConfig, CompraAgilConfig
 from mapache.notifier import NotifierError, build_messages_with_lics
-from mapache.pipeline import MAX_REGIONES, consultar_regiones, run_pipeline
+from mapache.pipeline import (
+    MAX_REGIONES,
+    PAUSA_DETALLES,
+    consultar_regiones,
+    run_pipeline,
+)
 from mapache.store import (
     is_new,
     open_db,
@@ -604,6 +609,8 @@ def test_fallo_al_completar_la_region_no_detiene_los_avisos(
 
 # --- Regiones por detalle ---------------------------------------------------
 
+MAULE = Ubicacion("Región del Maule", "Talca")
+
 
 def _sin_region(db: sqlite3.Connection, unidades: int) -> None:
     lics = [
@@ -620,25 +627,29 @@ def _con_region(db: sqlite3.Connection) -> int:
     ]
 
 
-def _consultar(db: sqlite3.Connection, region_fn: MagicMock) -> list[float]:
+def _consultar(db: sqlite3.Connection, ubicacion_fn: MagicMock) -> list[float]:
     pausas: list[float] = []
     consultar_regiones(
-        db, "t", now_fn=lambda: FIXED_NOW, region_fn=region_fn, sleep_fn=pausas.append
+        db,
+        "t",
+        now_fn=lambda: FIXED_NOW,
+        ubicacion_fn=ubicacion_fn,
+        sleep_fn=pausas.append,
     )
     return pausas
 
 
 def test_consultar_regiones_una_por_unidad_con_pausa(db: sqlite3.Connection) -> None:
     _sin_region(db, 3)
-    consulta = MagicMock(return_value="Región del Maule")
-    assert _consultar(db, consulta) == [1.0, 1.0, 1.0]
+    consulta = MagicMock(return_value=MAULE)
+    assert _consultar(db, consulta) == [PAUSA_DETALLES] * 3 == [4.0] * 3
     assert consulta.call_count == 3
     assert _con_region(db) == 6  # las dos de cada unidad
 
 
 def test_consultar_regiones_respeta_el_tope(db: sqlite3.Connection) -> None:
     _sin_region(db, MAX_REGIONES + 5)
-    consulta = MagicMock(return_value="Región del Maule")
+    consulta = MagicMock(return_value=MAULE)
     _consultar(db, consulta)
     assert consulta.call_count == MAX_REGIONES == 100
 
@@ -647,8 +658,8 @@ def test_consultar_regiones_salta_un_fallo(db: sqlite3.Connection) -> None:
     """La API falla en algunos detalles (1 de 5 al probarla): se sigue con el resto."""
     _sin_region(db, 5)
     fallo = ClientError("HTTP 500")
-    ok = "Región del Maule"
-    _consultar(db, MagicMock(side_effect=[fallo, fallo, ok, fallo, None]))
+    nada = Ubicacion(None, "")
+    _consultar(db, MagicMock(side_effect=[fallo, fallo, MAULE, fallo, nada]))
     assert _con_region(db) == 2
 
 
@@ -660,7 +671,7 @@ def test_consultar_regiones_se_detiene(
     db: sqlite3.Connection, respuestas: list, llamadas: int
 ) -> None:
     _sin_region(db, 9)
-    consulta = MagicMock(side_effect=["Región del Maule", *respuestas])
+    consulta = MagicMock(side_effect=[MAULE, *respuestas])
     _consultar(db, consulta)
     assert consulta.call_count == llamadas + 1
     assert _con_region(db) == 2  # lo ya consultado queda
@@ -672,3 +683,13 @@ def test_consultar_regiones_nunca_detiene_la_corrida(
     _sin_region(db, 1)
     _consultar(db, MagicMock(side_effect=RuntimeError("secreto")))
     assert "RuntimeError" in caplog.text and "secreto" not in caplog.text
+
+
+def test_consultar_regiones_no_repite_una_comuna_no_informada(
+    db: sqlite3.Connection,
+) -> None:
+    _sin_region(db, 2)
+    consulta = MagicMock(return_value=Ubicacion("Región de Atacama", ""))
+    _consultar(db, consulta)
+    _consultar(db, consulta)
+    assert consulta.call_count == 2

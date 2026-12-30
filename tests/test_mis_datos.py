@@ -26,6 +26,7 @@ INTERESES = {
     "incluir": ["gasfitería"],
     "excluir": ["arriendo"],
     "regiones": ["Región de Valparaíso"],
+    "comunas": {"Región de Valparaíso": ["Quilpué"]},
     "monto_min": 500000,
     "empresa": "Pyme Ñuñoa",
 }

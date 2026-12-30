@@ -10,7 +10,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import requests
 
@@ -63,6 +63,13 @@ class ClientError(Exception):
 
 class CuotaAgotada(ClientError):
     """HTTP 429: no seguir consultando."""
+
+
+class Ubicacion(NamedTuple):
+    """Dónde está la unidad compradora; la entrega puede ser en otra parte."""
+
+    region: str | None  # ``None`` si no la informa o no es conocida
+    comuna: str  # vacía si no la informa
 
 
 @dataclass(frozen=True)
@@ -275,15 +282,12 @@ def _region_conocida(nombre: str) -> str | None:
     return region
 
 
-def fetch_region(
+def fetch_ubicacion(
     ticket: str, codigo: str, session: requests.Session | None = None
-) -> str | None:
-    """Región de la unidad compradora de una licitación, según su detalle.
+) -> Ubicacion:
+    """Región y comuna de la unidad compradora de una licitación, según su detalle.
 
     No reintenta: la corrida siguiente vuelve a probar.
-
-    Returns:
-        La región, o ``None`` si el detalle no la informa o no es conocida.
 
     Raises:
         ClientError: Ante un fallo; ``CuotaAgotada`` si la API responde 429.
@@ -291,7 +295,12 @@ def fetch_region(
     http = session or requests.Session()
     datos = _consultar({"codigo": codigo}, ticket, http, time.sleep, ())
     try:
-        region = datos["Listado"][0]["Comprador"]["RegionUnidad"]
+        comprador = datos["Listado"][0]["Comprador"]
+        region = comprador["RegionUnidad"]
     except (KeyError, IndexError, TypeError):
         raise ClientError("Estructura inesperada: detalle sin región.") from None
-    return _region_conocida(region) if isinstance(region, str) else None
+    comuna = comprador.get("ComunaUnidad")
+    return Ubicacion(
+        _region_conocida(region) if isinstance(region, str) else None,
+        " ".join(comuna.split()) if isinstance(comuna, str) else "",
+    )

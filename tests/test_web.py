@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -518,14 +519,50 @@ def test_opciones_reune_regiones_de_ambas_fuentes(
     assert datos["regiones"] == ["Región de Atacama", "Región del Maule"]
 
 
+def test_comunas_por_region_y_en_cada_resultado(
+    connect_mock: MagicMock, db_path: Path
+) -> None:
+    with closing(open_db(db_path)) as conn:
+        for codigo, comuna in (
+            ("L-HOY", "Diego De Almagro"),
+            ("L-FUTURA", "Diego de Almagro"),  # otra escritura: una sola opción
+            ("L-SINFECHA", "Caldera"),
+            ("L-OTRO", ""),
+        ):
+            conn.execute(
+                "UPDATE items SET region = 'Región de Atacama', comuna = ? "
+                "WHERE code = ?",
+                (comuna, codigo),
+            )
+        conn.commit()
+    comunas = TestClient(app).get("/api/opciones").json()["comunas"]
+    assert list(comunas) == ["Región de Atacama"]
+    caldera, diego = comunas["Región de Atacama"]
+    assert caldera == "Caldera" and diego.lower() == "diego de almagro"
+
+    data = _con_intereses(rubros=["Informática", "Oficina"])
+    lics = {it["code"]: it for it in data["licitaciones"]["items"]}
+    assert lics["L-HOY"]["comuna"] == "Diego De Almagro"
+    assert lics["L-HOY"]["datos"] == "Diego De Almagro, Región de Atacama"
+    assert lics["L-OTRO"]["comuna"] == ""
+
+
+def test_acepta_todas_las_comunas_de_santiago(connect_mock: MagicMock) -> None:
+    todas = {"Región Metropolitana de Santiago": [f"Comuna {n}" for n in range(52)]}
+    _con_intereses(rubros=["Oficina"], comunas=todas)
+
+
 def test_control_de_region_va_en_los_resultados() -> None:
     """Un solo control, junto a los resultados y no en "Mis intereses"."""
     html = TestClient(app).get("/").text
     assert html.count('id="regiones"') == 1
     assert html.index('id="resultados"') < html.index('id="regiones"')
-    assert "Es la región de quien compra" in html
+    assert "Es la región y la comuna de quien compra" in html
     # Lo sin región se ve siempre, al final y aparte: no hay casilla que marcar.
     assert "Sin región informada" in html
+    assert "Sin comuna informada" in html
+    assert html.count('id="comunas"') == 1
+    assert "la entrega" in html
     assert "sinRegion" not in html
 
 
@@ -535,6 +572,8 @@ def test_control_de_region_va_en_los_resultados() -> None:
         {"incluir": ["a"] * 51},
         {"incluir": ["a" * 81]},
         {"monto_min": -1},
+        {"comunas": {"Región de Atacama": ["a" * 81]}},
+        {"comunas": {str(n): [] for n in range(21)}},
         {"rubros": "Oficina"},
     ],
 )
@@ -552,6 +591,7 @@ def test_opciones_lista_rubros_y_regiones_presentes(connect_mock: MagicMock) -> 
     assert resp.json() == {
         "rubros": ["Informática", "Oficina"],
         "regiones": ["Región del Maule"],
+        "comunas": {},
     }
 
 

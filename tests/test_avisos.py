@@ -362,3 +362,32 @@ def test_sin_region_elegida_no_hay_seccion_aparte(conn: Conn, bot: Telegram) -> 
     upsert_licitaciones(conn, [_lic("1-1-LE26", "Pintura escuela")], INGESTA)
     _correr(conn, bot)
     assert "Sin región informada" not in bot.enviados[0][1]
+
+
+def test_comunas_elegidas_acotan_el_aviso(conn: Conn, bot: Telegram) -> None:
+    maule = "Región del Maule"
+    zona = {"regiones": [maule], "comunas": {maule: ["Talca"]}}
+    _conectar(conn, ANA, "11", {**PINTURA, **zona})
+    upsert_compras_agiles(
+        conn,
+        [
+            _ca("2-1-COT26", "Pintura cerca"),
+            _ca("3-1-COT26", "Pintura lejos"),
+            _ca("4-1-COT26", "Pintura quizas"),
+            _ca("5-1-COT26", "Pintura perdida", region=""),
+        ],
+        INGESTA,
+    )
+    conn.execute("UPDATE items SET comuna = 'Talca' WHERE code = '2-1-COT26'")
+    conn.execute("UPDATE items SET comuna = 'Linares' WHERE code = '3-1-COT26'")
+    _correr(conn, bot)
+    texto = bot.enviados[0][1]
+    assert "Mapache: 3 novedades" in texto and "Pintura lejos" not in texto
+    partes = [
+        "Pintura cerca",
+        "— Sin comuna informada —",
+        "Pintura quizas",
+        "— Sin región informada —",
+        "Pintura perdida",
+    ]
+    assert [texto.index(p) for p in partes] == sorted(texto.index(p) for p in partes)

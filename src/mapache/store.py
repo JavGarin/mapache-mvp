@@ -7,9 +7,10 @@ Tablas (en Postgres las crea ``supabase/migrations``; en SQLite, ``open_db``):
 
 - ``sent(code, sent_at)``: licitaciones ya notificadas (deduplicación).
 - ``items(source, code, nombre, cierre, url, first_seen_at, last_seen_at,
-  organismo, region, monto_clp)``: catálogo completo ingerido, una fila por
+  organismo, region, monto_clp, comuna)``: catálogo completo ingerido, una fila por
   (fuente, código). ``cierre`` en UTC. ``organismo`` y ``monto_clp``, solo en Compra
-  Ágil; en licitaciones, ``region`` se deduce (``completar_regiones``).
+  Ágil; en licitaciones, ``region`` se deduce (``completar_regiones``). ``comuna``
+  viene del detalle v1: nula si no se ha consultado, vacía si no la informa.
 - ``sync_state(source, watermark, updated_at)``: marca de agua por fuente.
 - ``invitados``, ``sesiones`` e ``intentos_codigo``: acceso a la web (ver
   ``cuentas``).
@@ -48,6 +49,7 @@ _SQLITE_DDL = (
         organismo      TEXT,
         region         TEXT,
         monto_clp      INTEGER,
+        comuna         TEXT,
         PRIMARY KEY (source, code)
     )""",
     """CREATE TABLE IF NOT EXISTS sync_state (
@@ -109,6 +111,7 @@ _SQLITE_COLUMNAS_NUEVAS = {
     "organismo": "TEXT",
     "region": "TEXT",
     "monto_clp": "INTEGER",
+    "comuna": "TEXT",
 }
 
 # Conexión DB-API: sqlite3.Connection o psycopg.Connection.
@@ -215,7 +218,8 @@ def _cierre_utc(fecha_cierre: str) -> str | None:
 def _upsert_items(conn: Conn, rows: list[tuple]) -> None:
     """Upsert en ``items``: conserva ``first_seen_at``, actualiza el resto.
 
-    Una fila sin región conserva la que ya tenía (``completar_regiones``).
+    Una fila sin región conserva la que ya tenía (``completar_regiones``). La comuna
+    no se toca: ningún listado la trae.
     """
     if not rows:
         return
@@ -264,12 +268,15 @@ def upsert_licitaciones(conn: Conn, lics: list[Licitacion], now: str) -> None:
 
 
 def completar_regiones(conn: Conn) -> int:
-    """Da región a las licitaciones que no la tienen; devuelve cuántas.
+    """Da región a las licitaciones que no la tienen y comuna a ambas fuentes.
 
     El listado v1 no la trae, pero el código empieza con la unidad compradora, igual
     que en Compra Ágil. Se aprende de ambas fuentes (``guardar_region``), y se usa solo
-    si esa unidad compra siempre en la misma región.
+    si esa unidad compra siempre en la misma región. La comuna sigue la misma regla.
     Todo ocurre dentro de la base: no descarga filas (egress).
+
+    Returns:
+        Cuántas licitaciones recibieron región.
     """
     with closing(conn.cursor()) as cur:
         cur.execute(
@@ -281,39 +288,56 @@ def completar_regiones(conn: Conn) -> int:
             "AND split_part(items.code, '-', 1) = m.unidad"
         )
         completadas = cur.rowcount
+        cur.execute(
+            "UPDATE items SET comuna = m.comuna FROM ("
+            "SELECT split_part(code, '-', 1) AS unidad, MIN(comuna) AS comuna, "
+            "MIN(region) AS region FROM items WHERE comuna IS NOT NULL "
+            "GROUP BY split_part(code, '-', 1) HAVING COUNT(DISTINCT comuna) = 1"
+            ") AS m WHERE items.comuna IS NULL "
+            "AND split_part(items.code, '-', 1) = m.unidad "
+            # En otra región no puede ser la misma comuna.
+            "AND (items.region IS NULL OR m.region IS NULL OR items.region = m.region)"
+        )
     conn.commit()
     return completadas
 
 
 def pendientes_de_region(conn: Conn, now: str, limite: int) -> list[str]:
-    """Licitaciones abiertas sin región: una por unidad compradora, nuevas primero.
+    """Licitaciones abiertas sin región o sin comuna consultada: una por unidad.
 
-    Dentro de la unidad se elige al azar: si la API siempre falla en una licitación, no
-    bloquea a las demás.
+    Primero las que no tienen región; luego, las más nuevas. Dentro de la unidad se
+    elige al azar: si la API siempre falla en una licitación, no bloquea a las demás.
     """
     rows = conn.execute(
         _sql(
             conn,
-            "SELECT code FROM (SELECT code, first_seen_at, ROW_NUMBER() OVER ("
-            "PARTITION BY split_part(code, '-', 1) ORDER BY random()) AS n "
-            "FROM items WHERE source = 'licitacion' AND region IS NULL "
+            "SELECT code FROM (SELECT code, region, first_seen_at, ROW_NUMBER() OVER ("
+            "PARTITION BY split_part(code, '-', 1) "
+            "ORDER BY region IS NOT NULL, random()) AS n "
+            "FROM items WHERE source = 'licitacion' "
+            "AND (region IS NULL OR comuna IS NULL) "
             "AND (cierre IS NULL OR cierre > ?) AND last_seen_at = ("
             "SELECT MAX(last_seen_at) FROM items WHERE source = 'licitacion')"
-            ") AS p WHERE n = 1 ORDER BY first_seen_at DESC, code LIMIT ?",
+            ") AS p WHERE n = 1 "
+            "ORDER BY region IS NOT NULL, first_seen_at DESC, code LIMIT ?",
         ),
         (now, limite),
     ).fetchall()
     return [row[0] for row in rows]
 
 
-def guardar_region(conn: Conn, codigo: str, region: str) -> None:
-    """Guarda la región de una licitación, leída de su detalle."""
+def guardar_region(conn: Conn, codigo: str, region: str | None, comuna: str) -> None:
+    """Guarda la región y la comuna de una licitación, leídas de su detalle.
+
+    Sin región conserva la anterior. La comuna vacía queda como consultada.
+    """
     conn.execute(
         _sql(
             conn,
-            "UPDATE items SET region = ? WHERE source = 'licitacion' AND code = ?",
+            "UPDATE items SET region = COALESCE(?, region), comuna = ? "
+            "WHERE source = 'licitacion' AND code = ?",
         ),
-        (region, codigo),
+        (region, comuna, codigo),
     )
     conn.commit()
 
@@ -348,10 +372,11 @@ class ItemGuardado:
     nombre: str
     cierre: datetime | None
     url: str
-    datos: str = ""  # "organismo · región · $monto"; vacío si no hay
+    datos: str = ""  # "organismo · comuna, región · $monto"; vacío si no hay
     region: str | None = None
     monto_clp: int | None = None
     visto: datetime | None = None  # primera ingesta; solo al pedir ``desde``
+    comuna: str | None = None  # de quien compra; vacía o nula si no se sabe
 
 
 @dataclass(frozen=True)
@@ -392,7 +417,7 @@ def listar_abiertos(
         _sql(conn, "SELECT MAX(last_seen_at) FROM items WHERE source = ?"), (source,)
     ).fetchone()
     query = (
-        "SELECT code, nombre, cierre, organismo, region, monto_clp, "
+        "SELECT code, nombre, cierre, organismo, region, monto_clp, comuna, "
         f"{'first_seen_at' if desde else 'NULL'} FROM items "
         "WHERE source = ? AND (cierre IS NULL OR cierre > ?)"
     )
@@ -413,12 +438,15 @@ def listar_abiertos(
                 nombre,
                 _a_datetime(cierre),
                 enlace(code),
-                linea_datos(organismo, region, monto),
+                linea_datos(
+                    organismo, ", ".join(filter(None, (comuna, region))), monto
+                ),
                 region,
                 monto,
                 _a_datetime(visto),
+                comuna,
             )
-            for code, nombre, cierre, organismo, region, monto, visto in rows
+            for code, nombre, cierre, organismo, region, monto, comuna, visto in rows
         ],
         actualizado=_a_datetime(ultimo),
     )
