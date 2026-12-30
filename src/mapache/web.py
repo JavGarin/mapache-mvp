@@ -21,11 +21,12 @@ from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from mapache.auth import Identidad, leer_auth_config
 from mapache.config import AppConfig, ConfigError, load_config, load_dotenv
+from mapache.excel import TIPO_XLSX, armar_excel
 from mapache.intereses import Intereses, filtros
 from mapache.login import (
     config_login,
@@ -610,6 +611,11 @@ _HTML_BODY = """\
 
     <section id="resultados" hidden>
       <h2 class="sr-only">Resultados</h2>
+      <div class="pie busqueda">
+        <p class="muted">Licitaciones y Compra Ágil en una sola planilla.</p>
+        <button type="button" id="excelBtn" class="btn-sec"
+                onclick="descargarExcel()">Descargar Excel</button>
+      </div>
       <details id="region" class="sub">
         <summary>Región y comuna: <span id="regionResumen">Todas</span></summary>
         <fieldset>
@@ -1052,7 +1058,7 @@ _HTML_SCRIPT = """\
       $(id).style.display = texto ? 'block' : 'none';
     }
 
-    async function pedir(url, init) {
+    async function pedirRespuesta(url, init) {
       var resp;
       try {
         resp = await fetch(url, init);
@@ -1065,7 +1071,42 @@ _HTML_SCRIPT = """\
         throw new Error(typeof data.detail === 'string'
           ? data.detail : 'Error HTTP ' + resp.status);
       }
-      return resp.json();
+      return resp;
+    }
+
+    async function pedir(url, init) {
+      return (await pedirRespuesta(url, init)).json();
+    }
+
+    async function descargarExcel() {
+      var btn = $('excelBtn');
+      if (btn.getAttribute('aria-disabled') === 'true') return;
+      btn.setAttribute('aria-disabled', 'true');  // conserva el foco
+      btn.textContent = 'Preparando...';
+      try {
+        var resp = await pedirRespuesta('/api/excel', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(intereses)
+        });
+        var nombre = /filename="([^"]+)"/.exec(
+          resp.headers.get('Content-Disposition') || '');
+        var enlace = document.createElement('a');
+        enlace.href = URL.createObjectURL(await resp.blob());
+        enlace.download = nombre ? nombre[1] : 'mapache.xlsx';
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+        // Con espera: algunos celulares leen el archivo despu\u00e9s del clic.
+        setTimeout(function() { URL.revokeObjectURL(enlace.href); }, 60000);
+        mostrarError('errorBox', '');
+        anunciar('Excel descargado');
+      } catch(err) {
+        mostrarError('errorBox', 'No se pudo descargar el Excel. ' + err.message);
+      } finally {
+        btn.textContent = 'Descargar Excel';
+        btn.removeAttribute('aria-disabled');
+      }
     }
 
     async function salir() {
@@ -1320,6 +1361,7 @@ _HTML_SCRIPT = """\
         (elegidas.length ? ' en la zona elegida' : '') +
         (aparte ? ', y ' + aparte + ' m\u00e1s sin ubicaci\u00f3n informada.' : '.') +
         (otras ? ' Hay ' + otras + ' en otras comunas, al final.' : '');
+      $('excelBtn').parentNode.hidden = !(lic + ca);
       pintarVer(lic + ca ? 'Ver ' + (lic + ca) +
         (lic + ca === 1 ? ' resultado' : ' resultados')
         : 'Sin resultados. Ver opciones');
@@ -1738,6 +1780,32 @@ def search(
         },
         "proxima_revision": proxima_revision(now_dt),
     }
+
+
+@app.post("/api/excel", dependencies=[Depends(exigir_usuario)])
+def descargar_excel(intereses: Intereses) -> Response:
+    """Lo mismo que muestra la búsqueda, en una planilla. Sale de la caché."""
+    coincide = filtros(_leer_config(), intereses)
+    datos = _leer_catalogos()
+    now_dt = _ahora()
+    novedades = [
+        (fuente, it)
+        for fuente, cat in datos.items()
+        for it in cat.items
+        if not (it.cierre and it.cierre < now_dt) and coincide[fuente](it)
+    ]
+    fechas = [cat.actualizado for cat in datos.values() if cat.actualizado]
+    actualizado = format_santiago_now(min(fechas)) if fechas else "sin fecha"
+    return Response(
+        armar_excel(novedades, intereses, actualizado),
+        media_type=TIPO_XLSX,
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": (
+                f'attachment; filename="mapache-{now_dt:%Y-%m-%d}.xlsx"'
+            ),
+        },
+    )
 
 
 def exigir_publicable() -> None:
