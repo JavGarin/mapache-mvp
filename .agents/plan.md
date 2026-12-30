@@ -38,6 +38,8 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - Mapache crece por partes: cada mejora debe ayudar a la primera venta.
 - Se diferencia por ser lo más fácil de entender, leer y usar. Sirve a personas naturales,
   pymes y empresas grandes, pero se parte por la primera venta. La IA, mucho después.
+- No se harán entrevistas a pymes: se usa la experiencia propia del usuario con su empresa
+  (decisión del usuario, 2026-12-30).
 - Etapas: (1) que sirva: 5 a 10 invitados que vuelvan cada semana; (2) que paguen, con venta
   directa; (3) publicidad, solo con clientes que renuevan. Precio y metas: nota del usuario.
 
@@ -87,10 +89,11 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [x] **"Cierra pronto" y "Nueva"** (#33, aprobado por el usuario, 2026-12-30; sirve a F6): la
   tarjeta dice cuántas horas quedan si faltan menos de 48, y marca lo que entró desde la
   última visita. Sin llamadas nuevas a la API ni escrituras en Supabase.
-- [ ] **Canal de avisos sin Telegram** (prioridad del usuario, 2026-12-30; antes de cobrar):
-  no todos usan Telegram. Por decidir: reconsiderar el correo, descartado el 2026-12-28.
-  Resend gratis da 3.000 al mes y 100 al día, y pide dominio propio: alcanza con un resumen
-  diario por persona, no con uno por corrida. WhatsApp automático se paga: con ingresos.
+- [ ] **Correo diario** (decisión del usuario, 2026-12-30; antes de cobrar): no todos usan
+  Telegram. Un solo correo al día por persona, con Licitaciones y Compra Ágil juntas según
+  sus intereses; sin novedades no se envía. Nunca uno por corrida. Reemplaza el descarte del
+  2026-12-28. Por aprobar: envío con Resend (gratis, 100 al día) desde un subdominio propio.
+  WhatsApp automático se paga: con ingresos.
 - [ ] **Corridas de Compra Ágil de día** (medido el 2026-12-30, por aprobar): sumar 12:17 y
   16:17 de lunes a viernes, solo publicaciones nuevas y avisos. Casi todo se publica entre
   las 08:00 y las 20:00; con el aviso de las 20:17 quedan unas 19 h para cotizar.
