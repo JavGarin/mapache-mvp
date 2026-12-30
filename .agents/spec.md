@@ -50,6 +50,7 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 5. Pie de página "Fuente: Dirección ChileCompra".
 6. **Cierra pronto**: si faltan menos de 48 h, la tarjeta dice "Cierra en N h" (horas completas; bajo una, "en menos de 1 h"). El color de urgencia sigue en menos de 24 h. No cambia grupos ni orden.
 7. **Nueva**: etiqueta en lo que entró a la base después de la última ingesta vista en la visita anterior. Una visita termina tras 30 min sin uso; en la primera no se marca nada. Se guarda en el navegador (`localStorage`), así que cada dispositivo lleva la suya. Solo mira los últimos 3 días (`DIAS_RECIENTES`).
+8. **Descargar Excel**: `POST /api/excel` recibe los mismos intereses que la búsqueda y devuelve un `.xlsx` con Licitaciones y Compra Ágil en una sola hoja, por cierre. Trae lo mismo que cuentan las pestañas: sin las de otras comunas y con lo sin ubicar al final. No aplica el filtro de texto. Sale de la caché: no llama a la API. Requiere sesión si hay login. La primera fila dice la fecha de los datos y la fuente.
 
 ## Acceso a la web
 - Sin `SUPABASE_URL` ni `SUPABASE_PUBLISHABLE_KEY` no hay login (uso local). Con solo una de

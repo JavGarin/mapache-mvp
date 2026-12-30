@@ -384,6 +384,7 @@ class ItemGuardado:
     monto_clp: int | None = None
     visto: datetime | None = None  # primera ingesta; con ``desde`` o ``recientes``
     comuna: str | None = None  # de quien compra; vacía o nula si no se sabe
+    organismo: str | None = None
 
 
 @dataclass(frozen=True)
@@ -459,6 +460,7 @@ def listar_abiertos(
                 monto,
                 _a_datetime(visto),
                 comuna,
+                organismo,
             )
             for code, nombre, cierre, organismo, region, monto, comuna, visto in rows
         ],

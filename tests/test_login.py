@@ -133,6 +133,7 @@ def test_sin_sesion_muestra_login_y_bloquea_la_api(cliente: TestClient) -> None:
     assert resp.headers["x-frame-options"] == "DENY"
     assert cliente.get("/api/opciones").status_code == 401
     assert cliente.post("/api/search", json={}).status_code == 401
+    assert cliente.post("/api/excel", json={}).status_code == 401
 
 
 def test_cookie_inventada_no_entra(cliente: TestClient) -> None:
