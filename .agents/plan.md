@@ -68,9 +68,9 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   v1, ≤ 100 por corrida, y lo sin región siempre visible al final. Activo desde el
   2026-12-29. Sin hash index ni colas: la búsqueda tarda 30 ms y el filtro corre en memoria.
 - [ ] **Regiones: límite de la v1** (sirve a F5 y F6): en la primera corrida la API dio
-  HTTP 429 en la consulta 15 de 100. Quedaron sin región 1.019 de 3.290 abiertas (31 %), de
-  370 unidades; antes, 969 de 2.987 (32 %), de 371. Falta confirmar la causa con más
-  corridas y que el usuario decida si se cambia el ritmo.
+  HTTP 429 en la consulta 15 de 100. Con 4 s de pausa, la del 2026-12-30 a las 20:17 hizo
+  las 100 sin 429. Sin región: 859 de 3.402 abiertas (25 %); antes, 31 %. Falta confirmarlo
+  en la corrida de las 08:17, donde también había cortado.
 - [x] **Tema claro y logo nuevo** (pedido del usuario, 2026-12-28; sirve a F6): botón para
   elegir tema en la web y en el acceso. El logo pixel en blanco y negro es del usuario.
 - [x] **Revisión UX/UI y crédito de Atacama Dev en el pie** (pedido del usuario, 2026-12-28;
@@ -82,9 +82,11 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   20:17: 1 conectada, 1 aviso enviado, 0 fallidos.
 - [ ] **Filtro por comuna** (pedido de un invitado, aprobado por el usuario, 2026-12-30; sirve
   a F6): quien reparte necesita menos que la región. Usa la comuna de quien compra; la de
-  entrega no viene en los datos. Migración `20261230161901` aplicada y PR #32 fusionado; falta
-  revisar la primera corrida: 1.181 unidades por consultar, unos 6 días si la v1 no corta con 429; van
-  primero las regiones que eligieron los usuarios. Decisión del usuario (2026-12-30): otras
+  entrega no viene en los datos. Migración `20261230161901` aplicada y PR #32 fusionado.
+  Primera corrida bien: 95 de 100 consultas, 87 con comuna; 414 Compras Ágiles la heredaron.
+  Faltan 1.104 unidades, unos 6 días. Van primero las regiones que eligieron los usuarios,
+  pero hoy nadie eligió una: Atacama tiene comuna en 2 de 62 licitaciones abiertas.
+  Decisión del usuario (2026-12-30): otras
   comunas de la región no se ocultan, van plegadas al final.
 - [x] **"Cierra pronto" y "Nueva"** (#33, aprobado por el usuario, 2026-12-30; sirve a F6): la
   tarjeta dice cuántas horas quedan si faltan menos de 48, y marca lo que entró desde la
