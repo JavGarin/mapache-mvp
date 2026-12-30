@@ -342,6 +342,23 @@ def test_listar_abiertos_filtra_ordena_y_fecha(db: sqlite3.Connection) -> None:
     assert listar_abiertos(db, "compra_agil", now=sync).actualizado is None
 
 
+def test_listar_abiertos_fecha_solo_lo_reciente(db: sqlite3.Connection) -> None:
+    """``recientes`` agrega la fecha de entrada sin quitar lo anterior (egress)."""
+    from mapache.compra_agil import CompraAgil
+
+    vieja, nueva = "2026-10-26T11:00:00+00:00", "2026-10-29T11:00:00+00:00"
+    for code, now in (("VIEJA", vieja), ("NUEVA", nueva)):
+        ca = CompraAgil(code, "X", "publicada", "2026-11-05T18:00:00+00:00")
+        upsert_compras_agiles(db, [ca], now=now)
+
+    cat = listar_abiertos(db, "compra_agil", now=nueva, recientes=vieja)
+
+    assert {it.code: it.visto for it in cat.items} == {
+        "VIEJA": None,
+        "NUEVA": datetime(2026, 10, 29, 11, tzinfo=UTC),
+    }
+
+
 def test_listar_abiertos_omite_licitaciones_fuera_del_ultimo_listado(
     db: sqlite3.Connection,
 ) -> None:

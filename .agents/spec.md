@@ -48,6 +48,8 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
    **Comuna**: al elegir una región aparecen sus comunas; sin elegir ninguna se ve la región completa, y las de una región no afectan a otra. Se guarda en `comunas` (región → lista). Aparece lo que compra una comuna elegida **o la nombra en el título** (palabra completa, sin tildes ni mayúsculas). Lo que no informa comuna va siempre, al final, en "Sin comuna informada". Lo de otras comunas de esa región va después, plegado ("Otras comunas de Atacama"), sin sumar en las pestañas; se abre si el filtro de texto coincide ahí. Es la comuna de quien compra: la de entrega no viene en los datos. La regla está en `intereses.en_region` y se repite en `web.py`: cambiar ambas.
 4. "Actualizado" = última sincronización del bot (hasta 12 h). Caché en memoria de 300 s.
 5. Pie de página "Fuente: Dirección ChileCompra".
+6. **Cierra pronto**: si faltan menos de 48 h, la tarjeta dice "Cierra en N h" (horas completas; bajo una, "en menos de 1 h"). El color de urgencia sigue en menos de 24 h. No cambia grupos ni orden.
+7. **Nueva**: etiqueta en lo que entró a la base después de la última ingesta vista en la visita anterior. Una visita termina tras 30 min sin uso; en la primera no se marca nada. Se guarda en el navegador (`localStorage`), así que cada dispositivo lleva la suya. Solo mira los últimos 3 días (`DIAS_RECIENTES`).
 
 ## Acceso a la web
 - Sin `SUPABASE_URL` ni `SUPABASE_PUBLISHABLE_KEY` no hay login (uso local). Con solo una de

@@ -51,6 +51,8 @@ logger = logging.getLogger(__name__)
 # Cada 5 min solo se consulta la marca de ingesta; el catálogo (~1,2 MB) se relee
 # solo si cambió: el egress de Supabase es el límite (guardrails.md).
 CACHE_TTL_SECONDS = 300
+# La etiqueta "Nueva" solo mira lo que entró en estos días: menos egress.
+DIAS_RECIENTES = 3
 TZ_SANTIAGO = ZoneInfo("America/Santiago")
 # Horas (UTC) en que pg_cron dispara la ingesta; igual que la migración
 # 20261215194254_f4c_cron_dispara_workflow.sql (lo verifica un test).
@@ -146,7 +148,7 @@ def format_cierre_info(
 
     Devuelve dict con:
     - cierre_fmt: ej. "29 oct 2026, 18:00" o "Cierre: no informado"
-    - relative: "cierra hoy", "cierra mañana", "en N días", "cerrada" o None
+    - relative: "cierra en N h" (menos de 48), "en N días", "cerrada" o None
     - is_closed: bool
     - is_urgent: bool (True si cierra en menos de 24 horas y no está cerrada)
     - grupo: "hoy", "semana" (1 a 7 días), "despues", "sin_fecha" o "cerrada"
@@ -189,10 +191,11 @@ def format_cierre_info(
     # Diferencia por fechas calendario en zona Santiago
     days_diff = (cierre_dt.date() - now.date()).days
 
-    if days_diff == 0:
-        relative = "cierra hoy"
-    elif days_diff == 1:
-        relative = "cierra mañana"
+    horas = int(total_seconds // 3600)  # completas: no promete más tiempo del que hay
+    if horas < 1:
+        relative = "cierra en menos de 1 h"
+    elif horas < 48:
+        relative = f"cierra en {horas} h"
     else:
         relative = f"en {days_diff} días"
 
@@ -401,6 +404,11 @@ _HTML_STYLE = """
     .coincide span {
       display: inline-block; padding: 0 10px; border-radius: 22px;
       background: var(--tag-bg); color: var(--text); font-weight: 600;
+    }
+    .nueva {
+      display: inline-block; margin-right: 8px; padding: 0 10px;
+      border-radius: 22px; background: var(--primary); color: var(--on-primary);
+      font-size: 0.875rem; font-weight: 600;
     }
     .cierre, .card .muted, .tab-btn span { font-variant-numeric: tabular-nums; }
     .card-title a { display: inline-block; padding: 4px 0; }
@@ -706,6 +714,9 @@ _HTML_SCRIPT = """\
   <script>
     var CUENTA = {con_cuenta};  // con login, los datos viven en la cuenta
     var CLAVE = 'mapache.intereses';
+    var CLAVE_VISITA = 'mapache.visita';
+    var PAUSA_VISITA = 30 * 60 * 1000;  // sin uso por m\u00e1s tiempo: otra visita
+    var visita = abrirVisita();
     var GUIA = 'Elige un rubro o palabra';
     var cuentaLista = !CUENTA;
     var opiniones = {};
@@ -726,6 +737,25 @@ _HTML_SCRIPT = """\
     function $(id) { return document.getElementById(id); }
 
     function anunciar(texto) { $('anuncio').textContent = texto; }
+
+    // "desde": \u00faltima ingesta que se vio en la visita anterior, por fuente. Se usa
+    // la hora de los datos, no la del reloj: lo que entre despu\u00e9s sale como nuevo.
+    function abrirVisita() {
+      var v = {};
+      try { v = JSON.parse(localStorage.getItem(CLAVE_VISITA)) || {}; } catch(e) {}
+      var sigue = Date.now() - v.uso < PAUSA_VISITA;
+      return {uso: v.uso, vista: v.vista || {},
+              desde: (sigue ? v.desde : v.vista) || {}};
+    }
+
+    function guardarVisita() {
+      visita.uso = Date.now();
+      try { localStorage.setItem(CLAVE_VISITA, JSON.stringify(visita)); } catch(e) {}
+    }
+
+    function esNueva(fuente, it) {
+      return !!visita.desde[fuente] && it.visto > visita.desde[fuente];
+    }
 
     function leerIntereses() {
       var d = {};
@@ -1198,6 +1228,8 @@ _HTML_SCRIPT = """\
       rawLic = lic.items;
       rawCA = ca.items;
       caSearchUrl = ca.search_url || '';
+      visita.vista = {licitacion: lic.marca, compra_agil: ca.marca};
+      guardarVisita();
       $('resultados').hidden = false;
       totales = {lic: lic.total, ca: ca.total};
       var proxima = data.proxima_revision
@@ -1370,6 +1402,9 @@ _HTML_SCRIPT = """\
         $('guardado').textContent = 'Se guarda solo en este navegador.';
         pintarIntereses();
       }
+      document.addEventListener('visibilitychange', function() {
+        if (document.hidden && visita.vista.licitacion) guardarVisita();
+      });
       buscar();
     }
 
@@ -1402,7 +1437,8 @@ _HTML_SCRIPT = """\
 
     function tarjetaHtml(fuente, it, href, textoCopiar, valor) {
       var nombre = escapeHtml(it.nombre);
-      return '<li class="card"><h4 class="card-title">' + (href
+      return '<li class="card"><h4 class="card-title">' +
+        (esNueva(fuente, it) ? '<span class="nueva">Nueva</span> ' : '') + (href
         ? '<a href="' + escapeHtml(href) +
           '" target="_blank" rel="noopener noreferrer"' + datosFicha(fuente, it) +
           '>' + nombre +
@@ -1576,7 +1612,8 @@ def _catalogos() -> dict[str, Catalogo]:
     if _CACHE is not None and time.monotonic() - _CACHE[0] < CACHE_TTL_SECONDS:
         return _CACHE[2]
 
-    now = _ahora().astimezone(UTC).isoformat()
+    ahora = _ahora().astimezone(UTC)
+    recientes = (ahora - timedelta(days=DIAS_RECIENTES)).isoformat()
     database_url = os.environ.get("DATABASE_URL", "").strip()
     with closing(connect(database_url, Path("state.db"))) as conn:
         marca = marca_ingesta(conn)
@@ -1584,12 +1621,19 @@ def _catalogos() -> dict[str, Catalogo]:
             _CACHE = (time.monotonic(), marca, _CACHE[2])
             return _CACHE[2]
         datos = {
-            fuente: listar_abiertos(conn, fuente, now=now)
+            fuente: listar_abiertos(
+                conn, fuente, now=ahora.isoformat(), recientes=recientes
+            )
             for fuente in ("licitacion", "compra_agil")
         }
     if all(cat.actualizado for cat in datos.values()):
         _CACHE = (time.monotonic(), marca, datos)
     return datos
+
+
+def _milis(dt: datetime | None) -> int | None:
+    """Instante como lo compara el navegador."""
+    return int(dt.timestamp() * 1000) if dt else None
 
 
 def _resultado(
@@ -1617,12 +1661,14 @@ def _resultado(
                     "is_urgent": info["is_urgent"],
                     "grupo": info["grupo"],
                     "coincide": frase,
+                    "visto": _milis(it.visto),
                 }
             )
     return {
         "total": total,
         "matched": len(items),
         "fetched_at": format_santiago_now(cat.actualizado) if cat.actualizado else "",
+        "marca": _milis(cat.actualizado),
         "items": items,
         "error": None if cat.actualizado else SIN_DATOS,
     }
