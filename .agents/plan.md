@@ -92,8 +92,18 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [ ] **Correo diario** (decisión del usuario, 2026-12-30; antes de cobrar): no todos usan
   Telegram. Un solo correo al día por persona, con Licitaciones y Compra Ágil juntas según
   sus intereses; sin novedades no se envía. Nunca uno por corrida. Reemplaza el descarte del
-  2026-12-28. Por aprobar: envío con Resend (gratis, 100 al día) desde un subdominio propio.
-  WhatsApp automático se paga: con ingresos.
+  2026-12-28. WhatsApp automático se paga: con ingresos.
+  - Envío: Resend gratis (aprobado por el usuario), 100 al día. El remitente debe decir
+    Mapache; propuesta: "Mapache" <avisos@mapache.atacama-dev.app>, sin comprar dominio.
+  - Diseño propuesto: sale tras la corrida de las 20:17. Primero lo que cierra antes, con
+    organismo, comuna, monto, cierre y enlace; si son muchas, "Ver todas en Mapache". Se
+    activa en "Mi cuenta" y trae enlace para dejar de recibirlo. Telegram sigue igual.
+  - Orden: (1) código, tests y muestra, sin enviar; (2) el usuario crea la cuenta, los DNS
+    en Vercel y el secreto en GitHub; (3) con su aprobación, migración, fusión y primer
+    envío solo a él. Base: `avisos.py` (`_novedades`) con su propia marca de avisado.
+- [ ] **Botón "Descargar Excel"** (idea del usuario, 2026-12-30; después del correo): la lista
+  de sus intereses, desde la web. Propuesto así y no como adjunto: en el celular incomoda,
+  puede caer en spam y las fechas de cierre envejecen.
 - [ ] **Corridas de Compra Ágil de día** (medido el 2026-12-30, por aprobar): sumar 12:17 y
   16:17 de lunes a viernes, solo publicaciones nuevas y avisos. Casi todo se publica entre
   las 08:00 y las 20:00; con el aviso de las 20:17 quedan unas 19 h para cotizar.
