@@ -21,6 +21,7 @@ Tablas (en Postgres las crea ``supabase/migrations``; en SQLite, ``open_db``):
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -302,12 +303,17 @@ def completar_regiones(conn: Conn) -> int:
     return completadas
 
 
-def pendientes_de_region(conn: Conn, now: str, limite: int) -> list[str]:
+def pendientes_de_region(
+    conn: Conn, now: str, limite: int, primero: Sequence[str] = ()
+) -> list[str]:
     """Licitaciones abiertas sin región o sin comuna consultada: una por unidad.
 
-    Primero las que no tienen región; luego, las más nuevas. Dentro de la unidad se
+    Van antes las regiones de ``primero``; después las que no tienen región, y dentro
+    de cada grupo, las más nuevas. Dentro de la unidad se
     elige al azar: si la API siempre falla en una licitación, no bloquea a las demás.
     """
+    marcas = ",".join("?" for _ in primero)
+    elegida = f"WHEN region IN ({marcas}) THEN 0 " if primero else ""
     rows = conn.execute(
         _sql(
             conn,
@@ -319,9 +325,10 @@ def pendientes_de_region(conn: Conn, now: str, limite: int) -> list[str]:
             "AND (cierre IS NULL OR cierre > ?) AND last_seen_at = ("
             "SELECT MAX(last_seen_at) FROM items WHERE source = 'licitacion')"
             ") AS p WHERE n = 1 "
-            "ORDER BY region IS NOT NULL, first_seen_at DESC, code LIMIT ?",
+            f"ORDER BY CASE {elegida}WHEN region IS NULL THEN 1 ELSE 2 END, "
+            "first_seen_at DESC, code LIMIT ?",
         ),
-        (now, limite),
+        (now, *primero, limite),
     ).fetchall()
     return [row[0] for row in rows]
 

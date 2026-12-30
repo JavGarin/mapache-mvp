@@ -48,6 +48,7 @@ from mapache.compra_agil import (
     fetch_publicadas_desde,
 )
 from mapache.config import AppConfig
+from mapache.cuentas import regiones_elegidas
 from mapache.matcher import matches
 from mapache.notifier import Notifier, build_messages_with_lics
 from mapache.store import (
@@ -107,6 +108,16 @@ def _completar_regiones(conn: Conn) -> None:
         logger.warning("Regiones sin completar: %s", type(exc).__name__)
 
 
+def _regiones_primero(conn: Conn) -> list[str]:
+    """Regiones de los usuarios; si no se pueden leer, se sigue sin prioridad."""
+    try:
+        return regiones_elegidas(conn)
+    except Exception as exc:  # noqa: BLE001
+        conn.rollback()  # Postgres rechaza todo lo demás tras un error
+        logger.warning("Regiones elegidas sin leer: %s", type(exc).__name__)
+        return []
+
+
 def consultar_regiones(
     conn: Conn,
     ticket: str,
@@ -116,13 +127,15 @@ def consultar_regiones(
 ) -> None:
     """Consulta región y comuna de hasta ``MAX_REGIONES`` unidades que no las tienen.
 
-    Un detalle por unidad compradora sirve para todas sus licitaciones. Salta los que
+    Un detalle por unidad compradora sirve para todas sus licitaciones. Parte por las
+    regiones que eligieron los usuarios: es lo que van a filtrar. Salta los que
     fallan y se detiene con la cuota agotada o ``MAX_FALLOS_REGION`` fallos seguidos.
     Nunca detiene la corrida.
     """
     guardadas = con_comuna = consultadas = fallos = 0
     try:
-        codigos = pendientes_de_region(conn, now_fn(), MAX_REGIONES)
+        primero = _regiones_primero(conn)
+        codigos = pendientes_de_region(conn, now_fn(), MAX_REGIONES, primero)
         conn.commit()  # no dejar una transacción abierta durante las consultas
         for codigo in codigos:
             sleep_fn(PAUSA_DETALLES)

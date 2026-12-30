@@ -31,6 +31,7 @@ from mapache.intereses import (
     aparte,
     en_region,
     filtros,
+    otra_comuna,
 )
 from mapache.notifier import (
     ATRIBUCION,
@@ -58,10 +59,13 @@ class Resumen(NamedTuple):
     fallidos: int
 
 
-def armar_mensaje(novedades: list[Novedad], url_web: str, intereses: Intereses) -> str:
+def armar_mensaje(
+    novedades: list[Novedad], url_web: str, intereses: Intereses, otras: int = 0
+) -> str:
     """Un solo mensaje, por fuente. Si no caben todas, van las que cierran antes.
 
-    Lo que no se pudo ubicar en la zona elegida va al final y se corta primero.
+    Lo que no se pudo ubicar en la zona elegida va al final y se corta primero. De las
+    ``otras`` comunas solo se dice cuántas son.
     """
 
     def seccion(n: Novedad) -> str:
@@ -77,6 +81,8 @@ def armar_mensaje(novedades: list[Novedad], url_web: str, intereses: Intereses) 
     total = len(orden)
     titulo = f"Mapache: {total} {'novedad' if total == 1 else 'novedades'} para ti"
 
+    enlace = f": {url_web}" if url_web else ""
+
     def texto(van: list[Novedad]) -> str:
         partes = [titulo]
         for nombre in SECCIONES:
@@ -84,7 +90,9 @@ def armar_mensaje(novedades: list[Novedad], url_web: str, intereses: Intereses) 
             if avisos:
                 partes += [f"— {nombre} —", *avisos]
         if faltan := total - len(van):
-            partes.append(f"y {faltan} más en Mapache" + (url_web and f": {url_web}"))
+            partes.append(f"y {faltan} más en Mapache{enlace}")
+        if otras:
+            partes.append(f"y {otras} en otras comunas de tus regiones{enlace}")
         return "\n\n".join([*partes, ATRIBUCION])
 
     caben = total
@@ -104,16 +112,20 @@ def _novedades(
     quien: Suscripcion,
     items: dict[str, list[ItemGuardado]],
     now: str,
-) -> list[Novedad]:
-    """Lo que entró desde la última vez y coincide con sus intereses."""
+) -> tuple[list[Novedad], int]:
+    """Lo que entró desde la última vez y coincide, y cuántas hay en otras comunas."""
     intereses = Intereses(**quien.filtros)
     desde = _desde(quien, now)
-    return [
+    nuevas = [
         (fuente, it)
         for fuente, coincide in filtros(cfg, intereses).items()
         for it in items[fuente]
-        if it.visto and it.visto > desde and en_region(intereses, it) and coincide(it)
+        if it.visto and it.visto > desde and coincide(it)
     ]
+    return (
+        [n for n in nuevas if en_region(intereses, n[1])],
+        sum(otra_comuna(intereses, it) for _, it in nuevas),
+    )
 
 
 def avisar_usuarios(
@@ -144,8 +156,10 @@ def avisar_usuarios(
     enviados = fallidos = bloqueados = 0
     for quien in suscritas:
         try:
-            if novedades := _novedades(cfg, quien, items, now):
-                texto = armar_mensaje(novedades, url_web, Intereses(**quien.filtros))
+            novedades, otras = _novedades(cfg, quien, items, now)
+            if novedades:
+                intereses = Intereses(**quien.filtros)
+                texto = armar_mensaje(novedades, url_web, intereses, otras)
                 crear_notifier(quien.chat_id).send(texto)
                 enviados += 1
             marcar_avisado(conn, quien, now)

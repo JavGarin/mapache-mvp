@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from mapache.intereses import SIN_COMUNA, SIN_REGION, Intereses, aparte, en_region
+from mapache.intereses import (
+    SIN_COMUNA,
+    SIN_REGION,
+    Intereses,
+    aparte,
+    en_region,
+    otra_comuna,
+)
 from mapache.store import ItemGuardado
 
 ATACAMA = "Región de Atacama"
@@ -54,3 +61,11 @@ def test_sin_region_elegida_las_comunas_no_filtran() -> None:
     suelta = Intereses(comunas={ATACAMA: ["Caldera"]})
     assert en_region(suelta, _item(ATACAMA, "Vallenar"))
     assert aparte(suelta, _item(None)) == ""
+
+
+def test_otra_comuna_es_solo_de_una_region_elegida() -> None:
+    assert otra_comuna(ZONA, _item(ATACAMA, "Vallenar"))
+    assert not otra_comuna(ZONA, _item(ATACAMA, "Caldera"))
+    assert not otra_comuna(ZONA, _item(ATACAMA, None))
+    assert not otra_comuna(ZONA, _item("Región del Maule", "Talca"))
+    assert not otra_comuna(Intereses(), _item(ATACAMA, "Vallenar"))

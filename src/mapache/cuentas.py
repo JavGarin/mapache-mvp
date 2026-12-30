@@ -171,6 +171,12 @@ def leer_intereses(conn: Conn, usuario_id: str) -> dict[str, Any] | None:
     return {**json.loads(row[1]), "empresa": row[0]} if row else None
 
 
+def regiones_elegidas(conn: Conn) -> list[str]:
+    """Regiones que eligió al menos una persona, sin decir quién."""
+    filas = conn.execute("SELECT filtros FROM intereses").fetchall()
+    return sorted({r for (f,) in filas for r in json.loads(f).get("regiones") or ()})
+
+
 def guardar_opinion(
     conn: Conn, usuario_id: str, fuente: str, codigo: str, sirve: bool | None, now: str
 ) -> None:

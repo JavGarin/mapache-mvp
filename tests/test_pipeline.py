@@ -11,6 +11,7 @@ from mapache.__main__ import main
 from mapache.client import ClientError, CuotaAgotada, Licitacion, Ubicacion
 from mapache.compra_agil import CompraAgil
 from mapache.config import AppConfig, CompraAgilConfig
+from mapache.cuentas import guardar_intereses
 from mapache.notifier import NotifierError, build_messages_with_lics
 from mapache.pipeline import (
     MAX_REGIONES,
@@ -693,3 +694,31 @@ def test_consultar_regiones_no_repite_una_comuna_no_informada(
     _consultar(db, consulta)
     _consultar(db, consulta)
     assert consulta.call_count == 2
+
+
+def _atacama_en_la_unidad_3(db: sqlite3.Connection) -> None:
+    _sin_region(db, 3)
+    db.execute("UPDATE items SET region = 'Región de Atacama' WHERE code LIKE '3-%'")
+    db.commit()
+
+
+def test_consultar_regiones_parte_por_las_de_los_usuarios(
+    db: sqlite3.Connection,
+) -> None:
+    _atacama_en_la_unidad_3(db)
+    guardar_intereses(db, "u-1", "", {"regiones": ["Región de Atacama"]}, FIXED_NOW)
+    guardar_intereses(db, "u-2", "", {"rubros": ["Obras"]}, FIXED_NOW)
+    consulta = MagicMock(return_value=MAULE)
+    _consultar(db, consulta)
+    assert consulta.call_args_list[0].args[1].startswith("3-")
+
+
+def test_fallo_al_leer_las_regiones_elegidas_no_detiene_la_consulta(
+    db: sqlite3.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    _atacama_en_la_unidad_3(db)
+    consulta = MagicMock(return_value=MAULE)
+    with patch("mapache.pipeline.regiones_elegidas", side_effect=RuntimeError("Ana")):
+        _consultar(db, consulta)
+    assert consulta.call_count == 3
+    assert "RuntimeError" in caplog.text and "Ana" not in caplog.text

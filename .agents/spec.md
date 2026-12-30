@@ -28,7 +28,8 @@ seed ni llama a la API.
   conectarse; nunca más de 48 h atrás) y coincide con sus intereses, con el mismo filtro que
   la web (`intereses.filtros`). Con regiones o
   comunas elegidas, lo que no las informa va al final, en una sección aparte, y es lo
-  primero que se corta.
+  primero que se corta. De otras comunas solo se dice cuántas hay; si no hay nada más, no se
+  envía mensaje.
 - **Mensaje**: uno por persona y corrida, máximo 3.800 caracteres. Si no caben todas, van las
   de cierre más próximo y "y N más en Mapache". Sin novedades no se envía.
 - La marca avanza aunque no haya coincidencias: cambiar los intereses no trae lo anterior.
@@ -44,7 +45,7 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
 2. **Compra Ágil**: abiertas; filtro `compra_agil.include`/`exclude`; línea "organismo · comuna, región · $monto" si está guardada (el filtro de texto también la usa, y no distingue tildes); título enlazado a la ficha pública (`buscador.mercadopublico.cl/ficha?code=<código>`), botón "Copiar código" y enlace a `compra_agil.search_url`. `fecha_cierre` y `fecha_publicacion` de la API vienen en hora de Chile (verificado contra la ficha); `cierre` se guarda en UTC.
 3. **Mis intereses**: `POST /api/search` recibe `rubros`, `incluir`, `excluir`, `regiones`, `comunas` y `monto_min`. Aparece lo que coincide con algún rubro o palabra propia y no contiene una palabra excluida. Cada rubro aplica solo sus propias exclusiones. El monto filtra solo Compra Ágil, y lo que no lo trae se muestra igual. Sin cuerpo, usa el rubro principal; un rubro que ya no existe se ignora. `GET /api/opciones` entrega los rubros, y las regiones y comunas presentes. Los intereses se guardan en el navegador (`localStorage`) y cada cambio actualiza los resultados. "Limpiar todo" borra intereses, región y filtro de texto.
    **Región**: control sobre los resultados, para ambas fuentes y cualquier rubro. Filtra en el navegador (sin consultar) y se guarda en `regiones`. Con una región elegida, lo que no la informa se muestra siempre, al final, en el grupo "Sin región informada". En licitaciones se deduce en cada ingesta de la unidad compradora (inicio del código) con lo que ya tiene región, solo si la unidad compra en una única región: es la región de quien compra, no siempre la de la obra.
-   **Comuna**: al elegir una región aparecen sus comunas; sin elegir ninguna se ve la región completa, y las de una región no afectan a otra. Se guarda en `comunas` (región → lista). Aparece lo que compra una comuna elegida **o la nombra en el título** (palabra completa, sin tildes ni mayúsculas). Lo que no informa comuna va siempre, al final, en "Sin comuna informada". Es la comuna de quien compra: la de entrega no viene en los datos. La regla está en `intereses.en_region` y se repite en `web.py`: cambiar ambas.
+   **Comuna**: al elegir una región aparecen sus comunas; sin elegir ninguna se ve la región completa, y las de una región no afectan a otra. Se guarda en `comunas` (región → lista). Aparece lo que compra una comuna elegida **o la nombra en el título** (palabra completa, sin tildes ni mayúsculas). Lo que no informa comuna va siempre, al final, en "Sin comuna informada". Lo de otras comunas de esa región va después, plegado ("Otras comunas de Atacama"), sin sumar en las pestañas; se abre si el filtro de texto coincide ahí. Es la comuna de quien compra: la de entrega no viene en los datos. La regla está en `intereses.en_region` y se repite en `web.py`: cambiar ambas.
 4. "Actualizado" = última sincronización del bot (hasta 12 h). Caché en memoria de 300 s.
 5. Pie de página "Fuente: Dirección ChileCompra".
 
@@ -114,7 +115,8 @@ Nunca llama a la API: buscar no gasta cuota ni necesita `MP_TICKET`.
   log y la corrida sigue. Una compra puede verse cerrada hasta 12 h tras pasar a segundo llamado.
 - Regiones y comunas (bot, `consultar_regiones`): al final de cada corrida consulta el
   detalle v1 (`Comprador.RegionUnidad` y `ComunaUnidad`) de una licitación abierta por unidad
-  compradora sin región o sin comuna consultada (primero las sin región), y lo reutiliza para
+  compradora sin región o sin comuna consultada (primero las regiones que eligieron los
+  usuarios, luego las sin región), y lo reutiliza para
   toda la unidad; la comuna, también en Compra Ágil. Tope 100, 4 s antes de cada una, sin
   reintentos. Salta los fallos sueltos; se detiene con un 429 o 3 fallos seguidos. No corre con
   seed ni dry-run. Los nombres de región se llevan a la escritura de Compra Ágil

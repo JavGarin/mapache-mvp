@@ -603,3 +603,18 @@ def test_base_local_anterior_recibe_la_comuna(tmp_path: Path) -> None:
     conn = open_db(ruta)
     assert conn.execute("SELECT comuna FROM items").fetchall() == []
     conn.close()
+
+
+def test_pendientes_primero_las_regiones_de_los_usuarios(
+    db: sqlite3.Connection,
+) -> None:
+    _obras(db, "100-1-LE26", "200-1-LE26", "300-1-LE26")
+    db.execute("UPDATE items SET region = ? WHERE code LIKE '300-%'", (ATACAMA,))
+    db.execute("UPDATE items SET region = 'Región del Maule' WHERE code LIKE '100-%'")
+    sin_elegir = ["200-1-LE26", "100-1-LE26", "300-1-LE26"]
+    assert pendientes_de_region(db, AHORA_UTC, 10) == sin_elegir
+    assert pendientes_de_region(db, AHORA_UTC, 10, [ATACAMA, "Región X"]) == [
+        "300-1-LE26",
+        "200-1-LE26",
+        "100-1-LE26",
+    ]

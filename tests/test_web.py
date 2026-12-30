@@ -561,6 +561,7 @@ def test_control_de_region_va_en_los_resultados() -> None:
     # Lo sin región se ve siempre, al final y aparte: no hay casilla que marcar.
     assert "Sin región informada" in html
     assert "Sin comuna informada" in html
+    assert "Otras comunas de " in html
     assert html.count('id="comunas"') == 1
     assert "la entrega" in html
     assert "sinRegion" not in html

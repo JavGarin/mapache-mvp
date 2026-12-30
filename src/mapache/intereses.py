@@ -90,6 +90,11 @@ def en_region(intereses: Intereses, it: ItemGuardado) -> bool:
     return not (elegidas and it.comuna) or _en_comunas(elegidas, it)
 
 
+def otra_comuna(intereses: Intereses, it: ItemGuardado) -> bool:
+    """Si es de una región elegida, pero de una comuna que no eligió."""
+    return it.region in intereses.regiones and not en_region(intereses, it)
+
+
 def aparte(intereses: Intereses, it: ItemGuardado) -> str:
     """Sección final de lo que no se pudo ubicar en la zona; vacío si se ubicó."""
     if not intereses.regiones:

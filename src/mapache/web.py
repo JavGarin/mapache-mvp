@@ -395,6 +395,8 @@ _HTML_STYLE = """
     .grupo { font-size: 1rem; margin: 20px 0 8px; }
     .grupo:first-child { margin-top: 0; }
     .grupo .muted { font-weight: 400; }
+    .otras { margin-top: 20px; }
+    .otras summary .muted { display: inline; font-weight: 400; }
     .coincide { font-size: 0.9rem; color: var(--text-muted); }
     .coincide span {
       display: inline-block; padding: 0 10px; border-radius: 22px;
@@ -608,8 +610,8 @@ _HTML_BODY = """\
         </fieldset>
         <div id="comunas"></div>
         <p class="muted">Es la región y la comuna de quien compra; la entrega, la obra
-          o el servicio puede ser en otra. Lo que no las informa se muestra al
-          final.</p>
+          o el servicio puede ser en otra. Lo que no las informa y las demás comunas
+          se muestran al final.</p>
       </details>
       <div class="tabs" role="group" aria-label="Fuente">
         <button type="button" class="tab-btn" id="tabLic" aria-pressed="true"
@@ -1246,6 +1248,19 @@ _HTML_SCRIPT = """\
       });
     }
 
+    // De una regi\u00f3n elegida, pero de otra comuna: va plegado, al final.
+    function esOtra(it) {
+      return comunasDe(it).length > 0 && !!it.comuna && !enComunas(it);
+    }
+
+    function tituloOtras() {
+      var acotadas = intereses.regiones.filter(function(r) {
+        return (intereses.comunas[r] || []).length;
+      });
+      return 'Otras comunas de ' +
+        (acotadas.length === 1 ? nombreCorto(acotadas[0]) : 'tus regiones');
+    }
+
     // No se pudo ubicar en la zona elegida: va al final, en su propio grupo.
     function esAparte(it) {
       if (!intereses.regiones.length) return '';
@@ -1266,11 +1281,13 @@ _HTML_SCRIPT = """\
       var licAparte = deRegion(rawLic).filter(esAparte).length;
       var caAparte = deRegion(rawCA).filter(esAparte).length;
       var aparte = licAparte + caAparte;
+      var otras = rawLic.filter(esOtra).length + rawCA.filter(esOtra).length;
       $('conteo').textContent = (lic - licAparte) + ' de ' + totales.lic +
         ' licitaciones y ' + (ca - caAparte) + ' de ' + totales.ca +
         ' Compras \u00c1giles coinciden con tus intereses' +
         (elegidas.length ? ' en la zona elegida' : '') +
-        (aparte ? ', y ' + aparte + ' m\u00e1s sin ubicaci\u00f3n informada.' : '.');
+        (aparte ? ', y ' + aparte + ' m\u00e1s sin ubicaci\u00f3n informada.' : '.') +
+        (otras ? ' Hay ' + otras + ' en otras comunas, al final.' : '');
       pintarVer(lic + ca ? 'Ver ' + (lic + ca) +
         (lic + ca === 1 ? ' resultado' : ' resultados')
         : 'Sin resultados. Ver opciones');
@@ -1412,9 +1429,11 @@ _HTML_SCRIPT = """\
     function pintarLista(id, todos, visibles, q, vacio, html) {
       $('filtrados').textContent = q && todos.length
         ? visibles.length + ' de ' + todos.length + ' resultados' : '';
-      $(id).innerHTML = visibles.length
+      var otras = visibles.filter(esOtra);
+      var propias = visibles.filter(function(it) { return !esOtra(it); });
+      $(id).innerHTML = (propias.length
         ? GRUPOS.map(function(g) {
-            var deGrupo = visibles.filter(function(it) {
+            var deGrupo = propias.filter(function(it) {
               return (esAparte(it) || it.grupo) === g[0];
             });
             return deGrupo.length ? '<h3 class="grupo">' + g[1] +
@@ -1423,12 +1442,19 @@ _HTML_SCRIPT = """\
               : '';
           }).join('')
         : '<p class="empty-state muted">' +
-          (todos.length ? 'Ningún resultado coincide con el filtro.' : vacio) +
-          '</p>';
+          (!q || !todos.length ? vacio : otras.length
+            ? 'Solo hay coincidencias en otras comunas.'
+            : 'Ningún resultado coincide con el filtro.') +
+          '</p>') + (otras.length
+        ? '<details class="sub otras"' + (q ? ' open' : '') + '><summary>' +
+          escapeHtml(tituloOtras()) + ' <span class="muted">(' + otras.length +
+          ')</span></summary><ul class="list" role="list">' +
+          otras.map(html).join('') + '</ul></details>'
+        : '');
     }
 
     function renderLic(q) {
-      var lista = deRegion(rawLic);
+      var lista = deRegion(rawLic).concat(rawLic.filter(esOtra));
       var visibles = lista.filter(function(it) {
         return !q || sinTildes(it.nombre).includes(q) ||
                sinTildes(it.datos).includes(q) ||
@@ -1443,7 +1469,7 @@ _HTML_SCRIPT = """\
     }
 
     function renderCA(q) {
-      var lista = deRegion(rawCA);
+      var lista = deRegion(rawCA).concat(rawCA.filter(esOtra));
       var visibles = lista.filter(function(it) {
         return !q || sinTildes(it.nombre).includes(q) ||
                sinTildes(it.datos).includes(q) ||
