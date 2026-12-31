@@ -54,6 +54,16 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   directa; (3) publicidad, solo con clientes que renuevan. Precio y metas: nota del usuario.
 
 ## Pendiente
+- [ ] **Limpieza automática de compras cerradas** (aprobado por el usuario, 2026-12-31; primera
+  tarea técnica al retomar, no antes; sirve a F6): al final de una corrida diaria, borrar de
+  `items` lo que cerró hace más de 30 días. No toca lo abierto, lo sin fecha de cierre,
+  `sent`, intereses ni opiniones.
+  - Antes: guardar región y comuna por unidad en una tabla aparte. Hoy se heredan también de
+    compras cerradas (`store.py`); borrarlas sin eso obliga a consultarlas de nuevo.
+  - Primero un ensayo que solo cuente filas. Migración y primer borrado, con aprobación del
+    usuario. Por decidir: copia del historial antes de borrar.
+  - Medido el 2026-12-31: 45 MB (16 MB el 2026-12-15), ~1,8 MB al día; 250 MB hacia fines de
+    abril. Con la limpieza, cerca de 100 MB (estimado).
 - [ ] **D2**: probar con un lector de pantalla real.
 - [x] **F4c Corridas puntuales**: pg_cron de Supabase dispara `run.yml` por
   `workflow_dispatch` a las 11:17 y 23:17 UTC (el cron de GitHub se atrasa hasta 11 h).
@@ -64,7 +74,8 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   y SMTP propio en Supabase. Opcional ya: activar el gancho `hook_solo_invitados`, para
   que quien entra con Google sin invitación no quede en `auth.users`.
 - [ ] **Presupuesto de Supabase** (`guardrails.md`): medir egress y arranques en frío de
-  Vercel en el piloto; purgar ítems cerrados antes de 250 MB.
+  Vercel en el piloto. Egress del 4 al 31 de diciembre: 0,017 GB de 5 GB, sumando los 4
+  proyectos de la organización.
 - [x] **Compra Ágil en segundo llamado** (aprobado por el usuario, 2026-12-28; sirve a F6):
   cada corrida relee las abiertas de hace más de 24 h (`releer_abiertas`). Decisiones:
   Telegram no repite lo ya avisado y la web no lleva etiqueta "Segundo llamado" por ahora.
