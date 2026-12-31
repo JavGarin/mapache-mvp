@@ -28,6 +28,16 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   sin cuestionario ni fecha fija por ahora: él avisará el día final de la beta.
 - (2026-12-28) Los avisos por usuario (F5) van solo por Telegram; se descarta el correo.
 
+## Beta en observación (decisión del usuario, 2026-12-31; manda sobre lo pendiente)
+- El producto queda como está: "Descargar Excel" (#35) es la última función de esta etapa.
+  La beta sigue abierta y las corridas siguen a las 08:17 y 20:17.
+- No se construye el correo diario. Los avisos van solo por Telegram.
+- El usuario usa la app y anota observaciones, las suyas y las que le cuenten.
+- Al invitado que casi no ha entrado se le dan unos días más; si sigue igual, el usuario lo
+  cambia por alguien con interés.
+- No se empieza nada de "Pendiente" ni del backlog sin que el usuario lo pida. Se retoma
+  con sus observaciones.
+
 ## Enfoque del producto (decisión del usuario, 2026-12-30)
 - Público: **primera venta**. Independientes y microempresas que nunca le han vendido al
   Estado, o lo hacen rara vez. ChileCompra contó 55.470 inscritas sin actividad.
@@ -36,6 +46,12 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - Hay más de 12 servicios parecidos en Chile. Ser gratis, avisar y filtrar por comuna ya no
   diferencia. No se compite en IA ni en historial de precios.
 - Mapache crece por partes: cada mejora debe ayudar a la primera venta.
+- Se diferencia por ser lo más fácil de entender, leer y usar. Sirve a personas naturales,
+  pymes y empresas grandes, pero se parte por la primera venta. La IA, mucho después.
+- No se harán entrevistas a pymes: se usa la experiencia propia del usuario con su empresa
+  (decisión del usuario, 2026-12-30).
+- Etapas: (1) que sirva: 5 a 10 invitados que vuelvan cada semana; (2) que paguen, con venta
+  directa; (3) publicidad, solo con clientes que renuevan. Precio y metas: nota del usuario.
 
 ## Pendiente
 - [ ] **D2**: probar con un lector de pantalla real.
@@ -61,10 +77,10 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [x] **Completar regiones** (aprobado por el usuario, 2026-12-29; sirve a F5 y F6): detalle
   v1, ≤ 100 por corrida, y lo sin región siempre visible al final. Activo desde el
   2026-12-29. Sin hash index ni colas: la búsqueda tarda 30 ms y el filtro corre en memoria.
-- [ ] **Regiones: límite de la v1** (sirve a F5 y F6): en la primera corrida la API dio
-  HTTP 429 en la consulta 15 de 100. Quedaron sin región 1.019 de 3.290 abiertas (31 %), de
-  370 unidades; antes, 969 de 2.987 (32 %), de 371. Falta confirmar la causa con más
-  corridas y que el usuario decida si se cambia el ritmo.
+- [x] **Regiones: límite de la v1** (sirve a F5 y F6): en la primera corrida la API dio
+  HTTP 429 en la consulta 15 de 100. Con 4 s de pausa, la del 2026-12-30 a las 20:17 hizo
+  las 100 sin 429. Sin región: 859 de 3.402 abiertas (25 %); antes, 31 %. La del
+  2026-12-31 a las 08:17 tampoco dio 429: 87 de 100 respondidas y 13 con HTTP 500.
 - [x] **Tema claro y logo nuevo** (pedido del usuario, 2026-12-28; sirve a F6): botón para
   elegir tema en la web y en el acceso. El logo pixel en blanco y negro es del usuario.
 - [x] **Revisión UX/UI y crédito de Atacama Dev en el pie** (pedido del usuario, 2026-12-28;
@@ -76,16 +92,20 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   20:17: 1 conectada, 1 aviso enviado, 0 fallidos.
 - [ ] **Filtro por comuna** (pedido de un invitado, aprobado por el usuario, 2026-12-30; sirve
   a F6): quien reparte necesita menos que la región. Usa la comuna de quien compra; la de
-  entrega no viene en los datos. Migración `20261230161901` aplicada y PR #32 fusionado; falta
-  revisar la primera corrida: 1.181 unidades por consultar, unos 6 días si la v1 no corta con 429; van
-  primero las regiones que eligieron los usuarios. Decisión del usuario (2026-12-30): otras
+  entrega no viene en los datos. Migración `20261230161901` aplicada y PR #32 fusionado.
+  Primera corrida bien: 95 de 100 consultas, 87 con comuna; 414 Compras Ágiles la heredaron.
+  Faltan 1.104 unidades, unos 6 días. Van primero las regiones que eligieron los usuarios,
+  pero hoy nadie eligió una: Atacama tiene comuna en 2 de 62 licitaciones abiertas.
+  Decisión del usuario (2026-12-30): otras
   comunas de la región no se ocultan, van plegadas al final.
-- [ ] **"Cierra pronto" y "Nueva"** (aprobado por el usuario, 2026-12-30; sirve a F6): la
+- [x] **"Cierra pronto" y "Nueva"** (#33, aprobado por el usuario, 2026-12-30; sirve a F6): la
   tarjeta dice cuántas horas quedan si faltan menos de 48, y marca lo que entró desde la
   última visita. Sin llamadas nuevas a la API ni escrituras en Supabase.
-- [ ] **Canal de avisos sin Telegram**: un invitado no usa Telegram. Preguntarle qué usa a
-  diario; después decide el usuario (el correo se descartó el
-  2026-12-28). Avisos por WhatsApp: su API se paga, no antes de tener ingresos.
+- [x] **Botón "Descargar Excel"** (#35, pedido del usuario, 2026-12-30; sirve a F6). Se baja
+  desde la web.
+- [ ] **Corridas de Compra Ágil de día** (medido el 2026-12-30, por aprobar): sumar 12:17 y
+  16:17 de lunes a viernes, solo publicaciones nuevas y avisos. Casi todo se publica entre
+  las 08:00 y las 20:00; con el aviso de las 20:17 quedan unas 19 h para cotizar.
 - [ ] **F6 Piloto**: 2 usuarios la primera semana, luego 10; 4 semanas. La app de Google
   está en prueba: cada invitado se agrega también como usuario de prueba en Google Cloud.
   Antes de llegar a 10, pasarla a producción.
@@ -94,8 +114,10 @@ Por fases: no empezar una fase F sin aprobar la anterior.
 ## Backlog
 - Consultas `q` en API v2.
 - Ideas del 2026-12-30, sin aprobar, en este orden: guía corta de primera venta; botón
-  "Enviar por WhatsApp" (enlace `wa.me`, gratis); más corridas de Compra Ágil al día
-  (medir antes cuota y egress).
+  "Enviar por WhatsApp" (enlace `wa.me`, gratis).
+- Antes de cobrar: Vercel Pro y Supabase Pro (respaldos), nombre en INAPI y dominio, app de
+  Google en producción, términos y privacidad (Ley 21.719, vigente desde el 2026-12-01) y
+  confirmar con ChileCompra el uso comercial de la API.
 - Por investigar: sacar la comuna de entrega de la dirección en el detalle v2 (`entrega`).
   Cuesta una consulta por compra.
 - Detalle masivo de cotizaciones.
