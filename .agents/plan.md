@@ -28,6 +28,16 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
   sin cuestionario ni fecha fija por ahora: él avisará el día final de la beta.
 - (2026-12-28) Los avisos por usuario (F5) van solo por Telegram; se descarta el correo.
 
+## Beta en observación (decisión del usuario, 2026-12-31; manda sobre lo pendiente)
+- El producto queda como está: "Descargar Excel" (#35) es la última función de esta etapa.
+  La beta sigue abierta y las corridas siguen a las 08:17 y 20:17.
+- No se construye el correo diario. Los avisos van solo por Telegram.
+- El usuario usa la app y anota observaciones, las suyas y las que le cuenten.
+- Al invitado que casi no ha entrado se le dan unos días más; si sigue igual, el usuario lo
+  cambia por alguien con interés.
+- No se empieza nada de "Pendiente" ni del backlog sin que el usuario lo pida. Se retoma
+  con sus observaciones.
+
 ## Enfoque del producto (decisión del usuario, 2026-12-30)
 - Público: **primera venta**. Independientes y microempresas que nunca le han vendido al
   Estado, o lo hacen rara vez. ChileCompra contó 55.470 inscritas sin actividad.
@@ -67,10 +77,10 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [x] **Completar regiones** (aprobado por el usuario, 2026-12-29; sirve a F5 y F6): detalle
   v1, ≤ 100 por corrida, y lo sin región siempre visible al final. Activo desde el
   2026-12-29. Sin hash index ni colas: la búsqueda tarda 30 ms y el filtro corre en memoria.
-- [ ] **Regiones: límite de la v1** (sirve a F5 y F6): en la primera corrida la API dio
+- [x] **Regiones: límite de la v1** (sirve a F5 y F6): en la primera corrida la API dio
   HTTP 429 en la consulta 15 de 100. Con 4 s de pausa, la del 2026-12-30 a las 20:17 hizo
-  las 100 sin 429. Sin región: 859 de 3.402 abiertas (25 %); antes, 31 %. Falta confirmarlo
-  en la corrida de las 08:17, donde también había cortado.
+  las 100 sin 429. Sin región: 859 de 3.402 abiertas (25 %); antes, 31 %. La del
+  2026-12-31 a las 08:17 tampoco dio 429: 87 de 100 respondidas y 13 con HTTP 500.
 - [x] **Tema claro y logo nuevo** (pedido del usuario, 2026-12-28; sirve a F6): botón para
   elegir tema en la web y en el acceso. El logo pixel en blanco y negro es del usuario.
 - [x] **Revisión UX/UI y crédito de Atacama Dev en el pie** (pedido del usuario, 2026-12-28;
@@ -91,20 +101,8 @@ Terminado: una línea por bloque; el detalle está en `git log` y `progress.md`.
 - [x] **"Cierra pronto" y "Nueva"** (#33, aprobado por el usuario, 2026-12-30; sirve a F6): la
   tarjeta dice cuántas horas quedan si faltan menos de 48, y marca lo que entró desde la
   última visita. Sin llamadas nuevas a la API ni escrituras en Supabase.
-- [ ] **Correo diario** (decisión del usuario, 2026-12-30; antes de cobrar): no todos usan
-  Telegram. Un solo correo al día por persona, con Licitaciones y Compra Ágil juntas según
-  sus intereses; sin novedades no se envía. Nunca uno por corrida. Reemplaza el descarte del
-  2026-12-28. WhatsApp automático se paga: con ingresos.
-  - Envío: Resend gratis (aprobado por el usuario), 100 al día. El remitente debe decir
-    Mapache; propuesta: "Mapache" <avisos@mapache.atacama-dev.app>, sin comprar dominio.
-  - Diseño propuesto: sale tras la corrida de las 20:17. Primero lo que cierra antes, con
-    organismo, comuna, monto, cierre y enlace; si son muchas, "Ver todas en Mapache". Se
-    activa en "Mi cuenta" y trae enlace para dejar de recibirlo. Telegram sigue igual.
-  - Orden: (1) código, tests y muestra, sin enviar; (2) el usuario crea la cuenta, los DNS
-    en Vercel y el secreto en GitHub; (3) con su aprobación, migración, fusión y primer
-    envío solo a él. Base: `avisos.py` (`_novedades`) con su propia marca de avisado.
-- [x] **Botón "Descargar Excel"** (#35, pedido del usuario, 2026-12-30; sirve a F6). Va en la web y no como adjunto del correo: en el celular incomoda,
-  puede caer en spam y las fechas de cierre envejecen.
+- [x] **Botón "Descargar Excel"** (#35, pedido del usuario, 2026-12-30; sirve a F6). Se baja
+  desde la web.
 - [ ] **Corridas de Compra Ágil de día** (medido el 2026-12-30, por aprobar): sumar 12:17 y
   16:17 de lunes a viernes, solo publicaciones nuevas y avisos. Casi todo se publica entre
   las 08:00 y las 20:00; con el aviso de las 20:17 quedan unas 19 h para cotizar.
